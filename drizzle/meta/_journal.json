@@ -57,6 +57,13 @@
       "when": 1797084198356,
       "tag": "0008_add_is_new_and_coupon_code",
       "breakpoints": true
+    },
+    {
+      "idx": 8,
+      "version": "6",
+      "when": 1797085541399,
+      "tag": "0009_candidate_stores_list",
+      "breakpoints": true
     }
   ]
 }
