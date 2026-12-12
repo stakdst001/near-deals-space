@@ -38,7 +38,6 @@ const CATEGORIES: Array<{ key: Category; label: string }> = [
 { key: "new_store", label: "新店" },
 ];
 
-const BADGE_WORDS = ["本日開催", "明日開催", "明日終了", "今日終了", "本日開始"];
 const STORAGE_KEY = "deals-ui-settings";
 
 interface UiSettings {
@@ -77,17 +76,23 @@ return DEFAULT_UI;
 }
 }
 
-function badgesFor(item: Item): string[] {
-return BADGE_WORDS.filter((word) => item.detail.includes(word));
-}
-
 // detail is one line of "・"-separated segments, e.g.
-// "12/2〜12/13・お値段そのまま50%増量・明日終了". The badge words in it
-// drive the badges, so they stay in the stored
-// data; for display they are removed here (the badge already says it),
-// and the date/period segments are split out onto their own line.
+// "12/2〜12/13・お値段そのまま50%増量・明日終了". The state words in it
+// (明日終了 / 本日開催 etc.) stay in the stored data; for display they are
+// removed from the text and instead color the period pill (see
+// periodUrgency), so the state is never repeated as a word badge.
+// The date/period segments are split out onto their own line.
 const BADGE_SEGMENT_RE =
-/(?:本日開催中|本日開催|明日開催|明日終了|今日終了|本日開始)(?:予定)?/g;
+/(?:本日開催中|本日開催|今日開催|明日開催|明後日開催|明日終了|明後日終了|本日終了|今日終了|本日開始|今日開始)(?:予定)?/g;
+
+// How soon the period ends, from the state words in detail. The period
+// pill itself carries this by color: ending today is red, ending
+// tomorrow is yellow, anything else is plain bold text.
+function periodUrgency(detail: string): "today" | "tomorrow" | null {
+if (/(?:今日|本日)(?:終了|まで)/.test(detail)) return "today";
+if (/明日(?:終了|まで)/.test(detail)) return "tomorrow";
+return null;
+}
 const DATE_RE = /\d{1,4}\/\d{1,2}(?:\/\d{1,2})?|\d{1,2}月\d{1,2}日/;
 
 function isPeriodSegment(segment: string, prevWasPeriod: boolean): boolean {
@@ -155,6 +160,245 @@ className="text-[1.08em] font-bold text-[var(--warn-text)]"
 )}
 </>
 );
+}
+
+// The price / discount expression is pulled out of the title (or, when
+// the title has none, out of the notes) and shown large on the right of
+// the card. It is removed from where it was found, so the content row
+// never repeats it. A complementary figure (the final price under a
+// rate, the usual price under a final price, a second rate) becomes
+// the smaller line under it.
+const PRICE_TRANSITION_RE =
+/([\d,]+円(?:〜[\d,]+円)?)\s*(?:→|から)\s*([\d,]+円(?:〜[\d,]+円)?)/;
+const PRICE_NORMAL_RE = /([\d,]+円)（(?:平常|通常)([\d,]+円)）/;
+const DEAL_EXPR_RE =
+/(?:最大|約)?\d+(?:\.\d+)?\s*[%％](?:以上)?(?:増量|引き|引|OFF|off|オフ|還元|割引)?|ウルトラ半額祭|最大半額|半額祭|半額|\d+割(?:引き|引|増量)?|[\d,]+円(?:引き|引|OFF|off|オフ)|\d+個買うと\d+個もらえる|\d+箱購入で\d+箱無料|\d+箱で\d+箱無料|入場無料|入館無料|(?:最大)?\d+(?:か月|ヶ月|ヵ月|カ月)無料|無料|[\d,]+円〜?/;
+
+interface DealMatch {
+display: string;
+start: number;
+end: number;
+}
+
+function normalizeDeal(raw: string): string {
+const compact = raw.replace(/\s+/g, "");
+if (compact.includes("半額祭")) return "半額";
+return compact;
+}
+
+function findDeal(text: string): DealMatch | null {
+const match = DEAL_EXPR_RE.exec(text);
+if (!match) return null;
+return {
+display: normalizeDeal(match[0]),
+start: match.index,
+end: match.index + match[0].length,
+};
+}
+
+function removeRange(text: string, start: number, end: number): string {
+return text.slice(0, start) + text.slice(end);
+}
+
+// Tidy what is left after a deal expression is taken out: empty
+// brackets, dangling separators, a lone parenthetical.
+function cleanLeftover(text: string): string {
+let t = text
+.replace(/（\s*）|\(\s*\)/g, "")
+.replace(/\s+/g, " ")
+.trim();
+t = t
+.replace(/^[・、。！!／/+＋:：\-〜~]+|[・、。！!／/+＋:：\-〜~]+$/g, "")
+.trim();
+t = t.replace(/で$/, "").replace(/^の(?=\d)/, "");
+if (/^（[^（）]*）$/.test(t)) t = t.slice(1, -1).trim();
+return t;
+}
+
+// Discount value in percent, for spotting the same deal stated twice
+// (半額 in the title, 50%OFF in the notes). 増量 is not a discount.
+function dealPercent(display: string): number | null {
+if (display.includes("増量")) return null;
+if (display.includes("半額")) return 50;
+const percent = /(\d+(?:\.\d+)?)[%％]/.exec(display);
+if (percent?.[1]) return Number(percent[1]);
+const wari = /(\d+)割/.exec(display);
+if (wari?.[1]) return Number(wari[1]) * 10;
+return null;
+}
+
+function sameDeal(a: string, b: string): boolean {
+if (a === b) return true;
+const pa = dealPercent(a);
+const pb = dealPercent(b);
+return pa !== null && pa === pb;
+}
+
+interface DealDisplay {
+main: string | null;
+sub: string | null;
+title: string;
+description: string;
+}
+
+function priceRangeDisplay(price: string): string {
+return price.replace("円〜", "〜");
+}
+
+// Remove a price transition, with a preceding 通常 if there is one.
+function removeTransition(text: string, match: RegExpExecArray): string {
+let start = match.index;
+if (text.slice(Math.max(0, start - 2), start) === "通常") start -= 2;
+return removeRange(text, start, match.index + match[0].length);
+}
+
+// Drop every restatement of a deal already shown on the right
+// (半額 in the title, 50%OFF in the notes, and so on).
+function stripSameDeals(text: string, displays: Array<string | null>): string {
+const shown = displays.filter((d): d is string => d !== null);
+if (shown.length === 0) return text;
+const re = new RegExp(DEAL_EXPR_RE.source, "g");
+let result = "";
+let last = 0;
+for (const match of text.matchAll(re)) {
+const display = normalizeDeal(match[0]);
+if (shown.some((d) => sameDeal(d, display))) {
+result += text.slice(last, match.index);
+last = match.index + match[0].length;
+}
+}
+return result + text.slice(last);
+}
+
+function extractDeal(title: string, description: string): DealDisplay {
+let main: string | null = null;
+let sub: string | null = null;
+let restTitle = title;
+let restDescription = description;
+
+// A price transition in the title is the deal itself.
+const titleTransition =
+PRICE_TRANSITION_RE.exec(restTitle) ?? PRICE_NORMAL_RE.exec(restTitle);
+if (titleTransition) {
+const isNormalForm = PRICE_NORMAL_RE.test(titleTransition[0]);
+const finalPrice = isNormalForm
+? (titleTransition[1] ?? "")
+: (titleTransition[2] ?? "");
+const usualPrice = isNormalForm
+? (titleTransition[2] ?? "")
+: (titleTransition[1] ?? "");
+main = priceRangeDisplay(finalPrice);
+sub = `通常${priceRangeDisplay(usualPrice)}`;
+restTitle = removeTransition(restTitle, titleTransition);
+}
+
+const titleDeal = main ? null : findDeal(restTitle);
+if (titleDeal) {
+main = titleDeal.display;
+restTitle = removeRange(restTitle, titleDeal.start, titleDeal.end);
+}
+
+if (main) {
+// A second, different expression in the title goes under the first
+// (お持ち帰り半額／デリバリー40%OFF); the same deal restated is dropped.
+const totalMatch = /（単品合計([\d,]+円〜?)）/.exec(restTitle);
+if (totalMatch && !sub) {
+sub = `単品合計${totalMatch[1] ?? ""}`;
+restTitle = removeRange(
+restTitle,
+totalMatch.index,
+totalMatch.index + totalMatch[0].length,
+);
+} else {
+const second = findDeal(restTitle);
+if (second) {
+if (!sameDeal(main, second.display) && !sub) sub = second.display;
+restTitle = removeRange(restTitle, second.start, second.end);
+}
+}
+// A price transition in the notes complements the title deal: the
+// usual price under a final price, the final price under a rate.
+const transition =
+PRICE_TRANSITION_RE.exec(restDescription) ??
+PRICE_NORMAL_RE.exec(restDescription);
+if (transition) {
+const isNormalForm = PRICE_NORMAL_RE.test(transition[0]);
+const finalPrice = priceRangeDisplay(
+isNormalForm ? (transition[1] ?? "") : (transition[2] ?? ""),
+);
+const usualPrice = priceRangeDisplay(
+isNormalForm ? (transition[2] ?? "") : (transition[1] ?? ""),
+);
+if (!sub) sub = main === finalPrice ? `通常${usualPrice}` : finalPrice;
+restDescription = removeTransition(restDescription, transition);
+}
+restDescription = stripSameDeals(restDescription, [main, sub]);
+// A rate in the notes under a plain price in the title is kept as
+// the smaller line.
+if (!sub && /^[\d,]+円〜?$/.test(main)) {
+const noteDeal = findDeal(restDescription);
+if (noteDeal && dealPercent(noteDeal.display) !== null) {
+sub = noteDeal.display;
+restDescription = removeRange(
+restDescription,
+noteDeal.start,
+noteDeal.end,
+);
+}
+}
+} else {
+// No deal in the title: take it from the notes.
+const transition =
+PRICE_TRANSITION_RE.exec(restDescription) ??
+PRICE_NORMAL_RE.exec(restDescription);
+if (transition) {
+const isNormalForm = PRICE_NORMAL_RE.test(transition[0]);
+const finalPrice = priceRangeDisplay(
+isNormalForm ? (transition[1] ?? "") : (transition[2] ?? ""),
+);
+const usualPrice = priceRangeDisplay(
+isNormalForm ? (transition[2] ?? "") : (transition[1] ?? ""),
+);
+main = finalPrice;
+sub = `通常${usualPrice}`;
+restDescription = removeTransition(restDescription, transition);
+// A rate stated with the price replaces the usual-price line.
+const noteDeal = findDeal(restDescription);
+if (noteDeal && dealPercent(noteDeal.display) !== null) {
+sub = noteDeal.display;
+restDescription = removeRange(
+restDescription,
+noteDeal.start,
+noteDeal.end,
+);
+}
+} else {
+const noteDeal = findDeal(restDescription);
+if (noteDeal) {
+main = noteDeal.display;
+restDescription = removeRange(
+restDescription,
+noteDeal.start,
+noteDeal.end,
+);
+const second = findDeal(restDescription);
+if (second) {
+if (!sameDeal(main, second.display)) sub = second.display;
+restDescription = removeRange(
+restDescription,
+second.start,
+second.end,
+);
+}
+}
+}
+}
+return {
+main,
+sub,
+title: cleanLeftover(restTitle),
+description: cleanLeftover(restDescription),
+};
 }
 
 export function App() {
@@ -749,6 +993,16 @@ springTo(shouldOpen ? SWIPE_BUTTON_WIDTH : 0, velocity);
 };
 
 const { period, description } = parseDetail(item.detail);
+const deal = extractDeal(item.title, description);
+const urgency = periodUrgency(item.detail);
+// Only a period ending today or tomorrow becomes a colored pill;
+// every other period is plain bold text.
+const periodClass =
+urgency === "today"
+? "inline-block max-w-full break-words rounded-full border border-[#e0311e]/50 bg-[#ffd9d2] px-3 py-0.5 text-base font-black leading-[1.5] tabular-nums text-[#8f1d12]"
+: urgency === "tomorrow"
+? "inline-block max-w-full break-words rounded-full border border-[#d9a400]/60 bg-[#ffec99] px-3 py-0.5 text-base font-black leading-[1.5] tabular-nums text-[#5c4300]"
+: "inline-block max-w-full break-words text-base font-bold leading-[1.5] tabular-nums";
 
 return (
 <li data-swipe-row={item.id} className="relative overflow-hidden">
@@ -862,44 +1116,74 @@ className={`flex min-w-0 flex-1 items-start gap-3 px-1 pt-3 ${item.couponCode ? 
 >
 <ItemThumbnail item={item} failed={failed} onFail={onFail} />
 <span className="min-w-0 flex-1">
-{/* Four rows: store / content / period / notes. Empty rows are
-skipped, so an item without notes ends at the period row. */}
+{/* Store / content / period / notes, all starting at the same
+left edge. The price or discount sits large on the right and is
+taken out of the content, so it is never shown twice. Empty rows
+are skipped, so an item without notes ends at the period. */}
 <span className="block break-words text-base font-bold leading-[1.5]">
 {item.store}
 </span>
-{item.title && (
+{deal.title && (
 <span className="mt-0.5 block break-words text-base leading-[1.5]">
-<HighlightedText text={item.title} />
+{deal.title}
 </span>
 )}
-{(period.length > 0 || item.isPreview || item.isNew || badgesFor(item).length > 0) && (
-<span className="mt-1 flex flex-wrap items-center gap-x-2 gap-y-1">
+{(period.length > 0 || item.isPreview || item.isNew) && (
+<span className="mt-1.5 flex flex-wrap items-center gap-x-2 gap-y-1">
 {period.length > 0 && (
-<span className="min-w-0 break-words text-base font-bold leading-[1.5] tabular-nums">
+<span
+className={periodClass}
+>
 {period.map((segment, index) => (
 <span
 key={index}
 className={segment.length <= 18 ? "whitespace-nowrap" : undefined}
 >
-{index > 0 && "・"}
 {segment}
+{index < period.length - 1 && "・"}
 </span>
 ))}
+{urgency && (
+<span className="sr-only">
+{urgency === "today" ? "（本日終了）" : "（明日終了）"}
+</span>
+)}
 </span>
 )}
 {item.isNew && <Badge variant="ok">新着</Badge>}
 {item.isPreview && <Badge variant="secondary">予告</Badge>}
-{badgesFor(item).map((word) => (
-<Badge key={word}>{word}</Badge>
-))}
 </span>
 )}
-{description && (
-<span className="mt-0.5 block break-words text-sm leading-[1.5] text-[var(--dim)]">
-<HighlightedText text={description} />
+{deal.description && (
+<span className="mt-1 block break-words text-sm leading-[1.5] text-[var(--dim)]">
+<HighlightedText text={deal.description} />
 </span>
 )}
 </span>
+{deal.main && (
+<span className="max-w-[8.5rem] shrink-0 pt-0.5 text-right">
+<span
+className="block break-words font-black leading-[1.15] tabular-nums text-[var(--danger)]"
+style={{
+fontSize:
+deal.main.length <= 6
+? "1.7rem"
+: deal.main.length <= 9
+? "1.45rem"
+: deal.main.length <= 13
+? "1.2rem"
+: "1.05rem",
+}}
+>
+{deal.main}
+</span>
+{deal.sub && (
+<span className="mt-0.5 block break-words text-sm font-bold leading-[1.4] tabular-nums text-[var(--dim)]">
+{deal.sub}
+</span>
+)}
+</span>
+)}
 <span className="sr-only">
 左矢印キーで「リストから外す」ボタンを表示できます
 </span>
