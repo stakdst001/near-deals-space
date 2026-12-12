@@ -205,6 +205,7 @@ return text.slice(0, start) + text.slice(end);
 function cleanLeftover(text: string): string {
 let t = text
 .replace(/（\s*）|\(\s*\)/g, "")
+.replace(/・{2,}/g, "・")
 .replace(/\s+/g, " ")
 .trim();
 t = t
