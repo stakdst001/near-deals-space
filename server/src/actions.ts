@@ -675,24 +675,26 @@ return [
 "- チェーン一覧は監視対象の上限にしない。一覧にない店でも、経路2・3で見つかり、チェーン判定を通れば候補に入れ、そのチェーン名を一覧に足す。",
 "- 前日の一覧にあった店は、翌日も必ず確認する（まず getEdition で前日の一覧を見る）。前日にあって今日載せない項目は、企画が終了したのか確認漏れなのかを区別し、漏れなら載せ直す。終了したものは、その理由を記録する。前日のチェーン店が候補リストにない場合は漏れとして扱う。前日の項目が個人経営のセール・イベントや公共施設のイベントだった場合は、基準変更で対象外になったものとして載せず、その理由を記録する（確認漏れとは区別する）。個人経営の新店は、オープンから1週間程度の間は前日分から引き継いで確認する。",
 "- 場所と半径が変わっても、同じ方法でその地域の候補を洗い出す。特定の地域の店名を前提にしない。",
-"- 確認した店と、載せなかった理由（割引率不足、圏外、根拠リンクなし、企画なし等）を記録し、replaceEdition の notes に、業種ごとの確認済み候補と除外理由の要約を入れる。",
+"- 確認した店と、載せなかった理由（割引率不足、圏外、根拠リンクなし、企画なし等）を記録し、replaceEdition の notes に、業種ごとの確認済み候補と除外理由の要約を入れる。公式Xの確認結果（確認したチェーン数、基準を満たす企画があったチェーン、企画なしのチェーン数、公式アカウントが確認できなかったチェーン）も notes に入れる。",
 "- 漏れが見つかったら、その店名を足して済ませず、洗い出しの経路や業種の分け方のどこで落ちたかを見直し、経路・業種を直して再び洗い出し、候補リストへ反映する。見直した内容は notes に書く。",
 "- 全国チェーンのキャンペーンは、圏内に実施店舗がある場合だけ載せ、店名に圏内の店舗名を付ける（例：「○○ △△店」）。",
 "- デリバリーは、中心周辺が配達エリアに入るものだけ載せる。",
 "- セールは割引率25%以上（実質25%以上含む：半額、1個買うと1個もらえる、25%以上のポイント還元、定価との比較で25%以上と計算できる値引き）のみ。割引率が確認できないもの（「特価」「セール開催中」だけのもの等）は載せない。",
-"- X（旧Twitter）由来の情報は載せない。X限定クーポンは他経路で見つかっても載せない。",
-"- クーポンコードがある企画は、公式ページ等で確認できたコードを couponCode にそのまま入れる（画面ではタップでコピーできる形で表示される）。確認できないコードは推測で作らない。コードがない項目は couponCode を省略する。コードを title や detail に重ねて書かない。",
-"- 各項目に根拠リンク（公式ページ等のURL）を1つ付ける。リンクのない項目は載せない。割引率・価格・日程は公式ページかチラシで確認できたものだけ書く。確認できない数字は書かない。",
+"- 公式X（旧Twitter）のクーポン・キャンペーンは、セール確認の正式な経路として必ず確認する。監視リストの全チェーンについて、そのチェーンの公式Xアカウントのクーポン・キャンペーン投稿を確認する（下の1.本部キャンペーン層に含める。飲食チェーンは3.飲食層でも確認する）。公式Xアカウントが確認できないチェーン、公式アカウントはあるが基準を満たす企画がないチェーンは、その旨を notes に記録する（確認したチェーン数と、企画なし・公式アカウントなしの内訳）。記録がないチェーンは未確認として扱う。",
+"- X由来の情報は、そのチェーンの公式アカウントの投稿か、公式ページや報道で裏が取れるものだけ載せる。個人の投稿、まとめアカウントの投稿、真偽不明の情報は載せない。公式アカウントかどうかは、公式サイトからリンクされているか、公式サイト・報道でそのハンドルが公式と明記されているかで確認し、同名の非公式アカウントやなりすましアカウントの投稿は使わない。",
+"- X限定クーポン（公式X投稿のQRコード・2次元コードを券売機やレジで提示するもの、投稿画面の提示で割引になるもの等）も、割引率25%以上・チェーン店だけ・半径以内・根拠リンクありの基準を満たせば載せる。detail には期間に続けて利用方法（例：「公式X投稿のQRコードを券売機にかざす」）を書く。根拠リンクは公式X投稿のURLを優先し、投稿URLが取得できない場合はその投稿を引用・紹介している報道記事や公式ページのURLを付ける。終了日が未定のXクーポンは、detail に「終了日未定」と書き、前日の一覧にあったものは終了が確認できるまで引き継いで確認する（X由来であることを理由に外さない）。抽選型・フォロー＆リポスト型で、割引率25%以上と計算できないものは載せない。",
+"- クーポンコードがある企画は、公式ページ・公式X投稿等で確認できたコードを couponCode にそのまま入れる（画面ではタップでコピーできる形で表示される）。確認できないコードは推測で作らない。コードがない項目は couponCode を省略する。コードを title や detail に重ねて書かない。",
+"- 各項目に根拠リンク（公式ページ・公式X投稿等のURL）を1つ付ける。リンクのない項目は載せない。割引率・価格・日程は公式ページ、公式X投稿、チラシ、またはそれらを引用する報道で確認できたものだけ書く。確認できない数字は書かない。",
 "- 各項目の画像（imageUrl）は、「店名 ロゴ」で検索して取得するお店のロゴ・看板の画像にする。公式サイトのロゴを優先する。同じチェーンの項目は同じロゴでよく、店舗名がある項目はそのチェーンのロゴでよい。セールの告知画像、商品写真、料理写真、チラシ画像、看板・外観の写真は使わない。アイコンはお店のロゴで統一する。別の店・別のチェーンのロゴ、生成画像、サイト共通の汎用画像も使わない。店名が合っているか必ず確認する。どうしてもロゴが確認できない項目だけ imageUrl を省略する（店名の頭文字表示になる）。看板・外観の写真で代用しない。期限切れになる署名付きURLや一時的なCDNリンクは使わず、安定した公開URLを使う。画像はサーバーが取得して保存するので、画面が外部サイトから直接読み込むことはない。ロゴ画像の周りの白・透明の余白は、サーバーが保存時に自動で切り取ってロゴ本体が枠いっぱいに表示されるようにするので、余白の多い画像でもよいが、ロゴ本体が大きく写っている画像を優先する。形式はPNG・JPEG・WebP・GIFのいずれか。",
 "",
 "",
-"1. 本部キャンペーン層：洗い出した候補のチェーンについて、本部の公式ニュースリリース／キャンペーンページを確認する（コンビニ等の全国チェーンを含む）。",
+"1. 本部キャンペーン層：洗い出した候補のチェーンについて、本部の公式ニュースリリース／キャンペーンページと、そのチェーンの公式Xアカウントのクーポン・キャンペーン投稿を確認する（コンビニ等の全国チェーンを含む）。公式Xの確認は全チェーンが対象で、公式アカウントが確認できないチェーンと、基準を満たす企画がなかったチェーンを記録する。",
 "2. 店舗・施設層：圏内の大型商業施設・スーパー・ホームセンター・家電・衣料・ドラッグストア等の公式お知らせとチラシ（トクバイ等）を確認する。洗い出した候補のスーパー・衣料・生活用品店は、すべて公式お知らせとチラシを確認し、その店舗のセール・割引企画を見る。週替わり価格の衣料チェーン（例：ユニクロの期間限定価格、GUのアプリ会員様特別価格）は金曜〜木曜の週替わりなので、通常価格と限定価格から割引率を計算し、25%以上の代表品目があれば載せる。他の衣料チェーンも同じ形で確認する。",
-"3. 飲食層：圏内の飲食チェーン店（全国チェーンとローカルチェーン）。公式プレスリリースとキャンペーンページで確認する。個人経営の飲食店のセール・イベントは確認対象にしない（新店だけ5で拾う）。定例日（例：丸亀製麺「釜揚げうどんの日」毎月1日半額）は当日と前日に必ず確認し、前日分はセールカテゴリに予告（isPreview=true）として入れる。",
+"3. 飲食層：圏内の飲食チェーン店（全国チェーンとローカルチェーン）。公式プレスリリース、キャンペーンページ、公式Xアカウントのクーポン・キャンペーン投稿で確認する（飲食チェーンは公式X限定クーポンが多いため、公式Xの確認を省略しない）。個人経営の飲食店のセール・イベントは確認対象にしない（新店だけ5で拾う）。定例日（例：丸亀製麺「釜揚げうどんの日」毎月1日半額）は当日と前日に必ず確認し、前日分はセールカテゴリに予告（isPreview=true）として入れる。",
 "4. 閉店チェック：チェーン店について、商業施設のお知らせ欄の閉店情報、地元メディアの閉店記事、ウェブ検索で閉店・閉店セールを確認する。個人経営の閉店・閉店セールは載せない。閉店日が未来のものはセールカテゴリに予告（isPreview=true）として入れ、detailに閉店日を書く。",
 "5. 新店チェック：チェーン店と個人経営の両方について、商業施設のオープン・リニューアル欄、地元メディアの新店記事、ウェブ検索で新規・リニューアル・移転オープンを確認する。個人経営のオープン記念セールは新店として扱う範囲で載せる。オープン日が未来のものは新店カテゴリに予告（isPreview=true）として入れ、detailにオープン日を書く。オープン後は新店としてオープンから1週間程度載せる。",
 "6. その他ジャンル：自治体・キャッシュレス還元、デリバリーアプリ（Uber Eats・出前館等）、娯楽、美容・サロン、リユース・買取、クリーニング、フィットネス・入浴施設のチェーン店の割引・入会キャンペーンを公式発表で確認する。自治体・キャッシュレス還元は、圏内のチェーン店で使えるものだけ載せる。ガソリンスタンドは業種として洗い出した候補について、給油割引・クーポン・ポイント企画を公式発表で確認する（特定の店名に固定しない。セールの割引率25%以上の基準はそのまま適用し、ガソリン価格そのものの相場は載せない）。",
-"7. リリース横断：PR TIMES等を「半額」「クーポン祭り」「キャンペーン」等で横断検索し、圏内に店舗があるチェーン事業者の発表を拾う。個人経営の発表は、新店のものだけ拾う。最後にウェブ検索で拾い漏れを探す。",
+"7. リリース横断：PR TIMES等を「半額」「クーポン祭り」「キャンペーン」等で横断検索し、圏内に店舗があるチェーン事業者の発表を拾う。あわせて「公式X クーポン」「X限定クーポン」等で横断検索し、監視リストのチェーンの公式Xクーポン・キャンペーンの拾い漏れを探す（見つけたものは公式アカウントの投稿か、公式ページ・報道で裏が取れるものだけ載せる）。個人経営の発表は、新店のものだけ拾う。最後にウェブ検索で拾い漏れを探す。",
 "",
 "",
 "- セールとイベントに載せるのはチェーン店（ローカルチェーンを含む）だけ。新店には個人経営も載せる。カテゴリはセール／イベント／新店の3つだけ。「予告」カテゴリはない。まだ始まっていないものは、内容に合うカテゴリに入れて isPreview=true にする（画面では「予告」バッジが付く）。セールの予告はセール、イベントの予告はイベント、新店の予告は新店に入れる。予告の detail には開始日・オープン日・閉店日などの日付を必ず書く。",
@@ -701,7 +703,7 @@ return [
 "- 基準を満たすセールが0件の日は、セール0件のまま保存する（無理に埋めない）。",
 "",
 "",
-`- replaceEdition に dateLabel（例：「12/13（日）」）、dateIso（今日の日付 YYYY-MM-DD）、place は「${place}」、radiusKm は ${radiusKm}、notes（注記。業種ごとの確認済み候補、載せなかった理由の要約、前日から消えた項目の理由、漏れを見つけて見直した経路・業種を入れる）、items を渡す。`,
+`- replaceEdition に dateLabel（例：「12/13（日）」）、dateIso（今日の日付 YYYY-MM-DD）、place は「${place}」、radiusKm は ${radiusKm}、notes（注記。業種ごとの確認済み候補、載せなかった理由の要約、公式Xを確認したチェーン数と企画の有無・公式アカウントなしの内訳、前日から消えた項目の理由、漏れを見つけて見直した経路・業種を入れる）、items を渡す。`,
 "- items の各項目は category（sale=セール / event=イベント / new_store=新店）、isPreview（予告なら true、通常は false か省略）、store（店名。圏内店舗名まで）、title（内容の要点。なければ空文字。割引率・お得表現は「50%増量」「30%OFF」「半額」のように数字・言葉のまま含める。画面でその部分が強調表示される）、detail（先頭に期間・日付を書き、「・」で区切って価格・場所などの説明を続ける1行。例：「12/2〜12/13・お値段そのまま50%増量」「発券12/8〜12/14・引換12/15〜12/21」。予告は開始日・オープン日・閉店日を先頭に書く。画面では期間が独立した行に表示される。「本日開催」「明日終了」「明日開催」「今日終了」「本日開始」に当たる場合は、その言葉を detail の最後に「・」区切りの独立した部分として含める。画面ではバッジとして表示され、本文からは取り除かれるので、説明文の中に同じ言葉を重ねて書かない）、url（根拠リンク1つ）、couponCode（クーポンコードがある企画だけ、確認できたコードそのまま。なければ省略）、imageUrl（「店名 ロゴ」で検索した店のロゴ画像URL。公式優先。セール・商品・料理・看板・外観の写真は不可。確認できなければ省略）。",
 "- 「新着」バッジはサーバーが前日の一覧（同じ店・同じ内容があるか）と比較して自動で付ける。項目に新着かどうかを書く必要はない。",
 "- 並びはセール→イベント→新店の順。各カテゴリ内は、通常の項目を終了・開催が近い順に先に並べ、予告の項目はその後ろに開始・オープン・閉店が近い順に並べる。",
@@ -1027,6 +1029,151 @@ counts[item.category] += 1;
 counts.total += 1;
 }
 return { ok: true, counts, withImage, droppedExcluded};
+},
+}),
+
+appendEditionItems: defineAction({
+description:
+"Adds items to the currently stored edition without replacing it (for deals found after the morning refresh, e.g. an official-X coupon). Items already in the edition (same store and title) and items for excluded stores are skipped, so calling it again with the same items adds nothing. Each item may name afterStore to be inserted right after that store's item; otherwise it goes at the end of its category's non-preview items (preview items at the end of their category). Added items are marked 新着 and get the recorded chain logo.",
+privileged: [imageContracts.trimLogoImage],
+request: z.object({
+items: z
+.array(
+itemInputSchema.extend({
+afterStore: z.string().trim().min(1).max(200).optional(),
+}),
+)
+.min(1)
+.max(50),
+}),
+response: z.object({
+ok: z.boolean(),
+added: z.number().int(),
+addedStores: z.array(z.string()),
+skippedDuplicates: z.number().int(),
+droppedExcluded: z.number().int(),
+withImage: z.number().int(),
+}),
+async handler(ctx, args) {
+const db = ctx.db<typeof schema>();
+const editions = await db
+.select()
+.from(schema.editions)
+.orderBy(desc(schema.editions.id))
+.limit(1);
+const edition = editions[0];
+if (!edition) {
+throw new Error("表示中の一覧がないため追加できませんでした");
+}
+const excluded = await loadExcludedStores(ctx);
+const kept = args.items.filter((item) => !isExcludedStore(item.store, excluded));
+const droppedExcluded = args.items.length - kept.length;
+const itemKey = (store: string, title: string) =>
+`${store.replace(/[\s　]+/g, " ").trim()}\n${title.replace(/[\s　]+/g, " ").trim()}`;
+const existing = await db
+.select()
+.from(schema.dealItems)
+.where(eq(schema.dealItems.editionId, edition.id))
+.orderBy(asc(schema.dealItems.sortOrder));
+const seen = new Set(existing.map((item) => itemKey(item.store, item.title)));
+const fresh = kept.filter((item) => {
+const key = itemKey(item.store, item.title);
+if (seen.has(key)) return false;
+seen.add(key);
+return true;
+});
+const skippedDuplicates = kept.length - fresh.length;
+// Resolve logos the same way storeEdition does: the recorded chain
+// logo table wins, the supplied imageUrl is only a fallback.
+const resolved = await Promise.all(
+fresh.map(async (item) => {
+const candidates = [logoForStore(item.store)?.url ?? null, item.imageUrl].filter(
+(url, index, all): url is string =>
+typeof url === "string" && url.length > 0 && all.indexOf(url) === index,
+);
+for (const url of candidates) {
+const fetched = await fetchImageToBlob(ctx, url, "logo");
+if (fetched) return { item, imageUrl: url, imageBlobKey: fetched.key };
+}
+return { item, imageUrl: candidates[0] ?? null, imageBlobKey: null as string | null };
+}),
+);
+// Insert one by one so each insertion point sees the previous ones.
+// sortOrder is renumbered over the whole edition at the end.
+const ordered = existing.map((item) => ({ id: item.id, category: item.category, isPreview: item.isPreview === 1, store: item.store }));
+const insertedIds: number[] = [];
+for (const { item, imageUrl, imageBlobKey } of resolved) {
+const [row] = await db
+.insert(schema.dealItems)
+.values({
+editionId: edition.id,
+category: item.category,
+isPreview: item.isPreview ? 1 : 0,
+isNew: 1,
+couponCode: item.couponCode ?? null,
+store: item.store,
+title: item.title,
+detail: item.detail,
+url: item.url,
+imageUrl,
+imageBlobKey,
+imageKind: "logo",
+sortOrder: Number.MAX_SAFE_INTEGER,
+})
+.returning();
+if (!row) throw new Error("追加できませんでした");
+insertedIds.push(row.id);
+let insertAt = -1;
+if (item.afterStore) {
+const anchor = item.afterStore;
+for (let i = ordered.length - 1; i >= 0; i -= 1) {
+const candidate = ordered[i];
+if (candidate && candidate.category === item.category && candidate.store.startsWith(anchor)) {
+insertAt = i + 1;
+break;
+}
+}
+}
+if (insertAt < 0) {
+for (let i = ordered.length - 1; i >= 0; i -= 1) {
+const candidate = ordered[i];
+if (
+candidate &&
+candidate.category === item.category &&
+(item.isPreview || !candidate.isPreview)
+) {
+insertAt = i + 1;
+break;
+}
+}
+}
+if (insertAt < 0) insertAt = ordered.length;
+ordered.splice(insertAt, 0, {
+id: row.id,
+category: item.category,
+isPreview: item.isPreview,
+store: item.store,
+});
+}
+if (insertedIds.length > 0) {
+const statements: BatchItem<"sqlite">[] = ordered.map((entry, index) =>
+db
+.update(schema.dealItems)
+.set({ sortOrder: index })
+.where(eq(schema.dealItems.id, entry.id)),
+);
+const [first, ...rest] = statements;
+if (first) await db.batch([first, ...rest]);
+}
+ctx.invalidateQueries();
+return {
+ok: true,
+added: insertedIds.length,
+addedStores: fresh.map((item) => item.store),
+skippedDuplicates,
+droppedExcluded,
+withImage: resolved.filter((entry) => entry.imageBlobKey).length,
+};
 },
 }),
 
