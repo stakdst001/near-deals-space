@@ -1384,16 +1384,18 @@ completeTutorial.mutate({ place: "磐田駅", radiusKm: 5 });
 }
 
 const SWIPE_BUTTON_WIDTH = 112;
-// Extra finger travel past the button width that turns a flick into
-// direct execution (second stage). A fast flick can also execute by
-// projected travel, a little beyond this.
-const SWIPE_EXECUTE_EXTRA = 90;
+// Second stage (direct execution, skipping the button tap) starts only
+// once the swipe passes half the card width. Up to half — however fast
+// the flick — releasing leaves the button showing instead. Speed never
+// executes on its own; only distance past half the card does.
+const SWIPE_EXECUTE_FRACTION = 0.5;
 
 type RevealSide = "left" | "pin";
 
-// Shared two-stage swipe row: a small flick (or ArrowLeft/ArrowRight)
-// reveals the action button to tap; a large flick executes the action
-// directly on release. Flicking left is the left action when the row
+// Shared two-stage swipe row: a flick up to half the card width (or
+// ArrowLeft/ArrowRight) reveals the action button to tap; swiping past
+// half the card width executes the action directly on release.
+// Flicking left is the left action when the row
 // has one (only セール cards: このセールを非表示）; flicking right is
 // ピン留め on every tab. Hiding a sale leaves an undo bar;
 // pinning shows no notification (the same swipe unpins).
@@ -1446,6 +1448,14 @@ const offsetRef = useRef(targetOffset(open));
 // past the button width the card itself only follows with resistance,
 // so the finger's real travel is tracked separately.
 const rawRef = useRef(targetOffset(open));
+// Card width, measured from the row itself, for the half-width execute
+// threshold. Refreshed on pointer down and on every render, so a
+// rotation or resize between gestures is picked up.
+const rowWidthRef = useRef(0);
+const executeThreshold = () =>
+rowWidthRef.current > 0
+? rowWidthRef.current * SWIPE_EXECUTE_FRACTION
+: Number.POSITIVE_INFINITY;
 const openRef = useRef(open);
 openRef.current = open;
 const frameRef = useRef<number | null>(null);
@@ -1487,21 +1497,22 @@ setRevealedSide(null);
 }
 const content = contentRef.current;
 if (content) {
+if (content.clientWidth > 0) rowWidthRef.current = content.clientWidth;
 content.style.transform = `translate3d(${-offset}px, 0, 0)`;
 }
 const button = buttonRef.current;
 if (button) {
 // Revealed by clipping at its fixed width, so its text never
-// stretches. Dragged past that width (large flick), the button
-// expands to fill the revealed space and deepens in color once the
-// finger reaches the execute range, so releasing there visibly
-// means "execute now" rather than "show the button".
+// stretches. Dragged past that width, the button expands to fill
+// the revealed space and deepens in color once the swipe passes
+// half the card width, so releasing there visibly means
+// "execute now" rather than "show the button".
 if (revealedRef.current === "pin") {
 const hidden = Math.max(0, SWIPE_BUTTON_WIDTH + offset);
 button.style.width = `${Math.max(SWIPE_BUTTON_WIDTH, -offset)}px`;
 button.style.clipPath = `inset(0 ${hidden}px 0 0)`;
 button.style.visibility = offset < 0 ? "visible" : "hidden";
-const executing = rawRef.current <= -(SWIPE_BUTTON_WIDTH + SWIPE_EXECUTE_EXTRA);
+const executing = rawRef.current < -executeThreshold();
 button.style.backgroundColor = executing ? "#7aa2f0" : "";
 button.style.color = executing ? "#0b2566" : "";
 } else {
@@ -1509,7 +1520,7 @@ const hidden = Math.max(0, leftWidth - offset);
 button.style.width = `${Math.max(leftWidth, offset)}px`;
 button.style.clipPath = `inset(0 0 0 ${hidden}px)`;
 button.style.visibility = offset > 0 ? "visible" : "hidden";
-const executing = rawRef.current >= leftWidth + SWIPE_EXECUTE_EXTRA;
+const executing = rawRef.current > executeThreshold();
 button.style.backgroundColor = executing ? "#e5736b" : "";
 button.style.color = executing ? "#5f0f08" : "";
 }
@@ -1604,20 +1615,17 @@ const velocity = releaseVelocity(current.samples);
 // Project where the flick is heading; a light flick opens, a slow
 // drag back closes, regardless of the exact release position.
 const projected = offsetRef.current + velocity * 0.16;
-// Second stage: a large flick executes directly instead of leaving
-// the button open. Judged by the finger's real travel (rawRef) or by
-// a fast flick's projected travel. Only from closed or from the same
-// side open, so a big flick that closes one side never fires the
-// other side's action. The undo bar covers mistaken hides.
+// Second stage: swiping past half the card width executes directly
+// instead of leaving the button open. Judged only by the swipe's real
+// travel (rawRef) — never by flick speed or projected travel, so a
+// fast short flick still stops at the button stage. Only from closed
+// or from the same side open, so a big flick that closes one side
+// never fires the other side's action. The undo bar covers mistaken
+// hides.
+const threshold = executeThreshold();
 const executeLeft =
-canLeftAction &&
-current.startOffset >= 0 &&
-(rawRef.current >= leftWidth + SWIPE_EXECUTE_EXTRA ||
-projected >= leftWidth + SWIPE_EXECUTE_EXTRA + 40);
-const executePin =
-current.startOffset <= 0 &&
-(rawRef.current <= -(SWIPE_BUTTON_WIDTH + SWIPE_EXECUTE_EXTRA) ||
-projected <= -(SWIPE_BUTTON_WIDTH + SWIPE_EXECUTE_EXTRA + 40));
+canLeftAction && current.startOffset >= 0 && rawRef.current > threshold;
+const executePin = current.startOffset <= 0 && rawRef.current < -threshold;
 if (executeLeft || executePin) {
 selfChange.current = true;
 onOpenChange(null);
@@ -1722,6 +1730,9 @@ onOpenChange("pin");
 onPointerDown={(event) => {
 if (event.pointerType === "mouse" && event.button !== 0) return;
 stopAnimation();
+if (event.currentTarget.clientWidth > 0) {
+rowWidthRef.current = event.currentTarget.clientWidth;
+}
 gesture.current = {
 pointerId: event.pointerId,
 startX: event.clientX,
@@ -1756,19 +1767,23 @@ return;
 }
 }
 current.moved = Math.max(current.moved, Math.abs(dx));
-// 1:1 with the finger inside the travel range; gentle resistance
-// beyond either end so it never feels stuck or jumps.
+// 1:1 with the finger up to the execute threshold (half the card
+// width), so the card itself visibly reaches the halfway stage;
+// gentle resistance beyond it so it never feels stuck or jumps.
 const raw = current.startOffset - dx;
 rawRef.current = raw;
-// Travel range: -SWIPE_BUTTON_WIDTH (ピン留め) to +leftWidth (left
-// action), or only to 0 when this row has no left action
-// （イベント / 新店 / 地図）.
-const maxOffset = canLeftAction ? leftWidth : 0;
+const threshold = executeThreshold();
+// Travel range: -threshold (ピン留め) to +threshold (left action),
+// or only to 0 when this row has no left action （イベント / 新店 /
+// 地図）. On a very narrow card the button width can exceed the
+// threshold; the button still reveals 1:1 to its full width.
+const maxOffset = canLeftAction ? Math.max(leftWidth, threshold) : 0;
+const minOffset = -Math.max(SWIPE_BUTTON_WIDTH, threshold);
 const resisted =
 raw > maxOffset
 ? maxOffset + (raw - maxOffset) * 0.32
-: raw < -SWIPE_BUTTON_WIDTH
-? -SWIPE_BUTTON_WIDTH + (raw + SWIPE_BUTTON_WIDTH) * 0.32
+: raw < minOffset
+? minOffset + (raw - minOffset) * 0.32
 : raw;
 current.samples.push({ t: performance.now(), offset: resisted });
 if (current.samples.length > 24) current.samples.shift();
@@ -2146,7 +2161,7 @@ onRadiusChange={setRadiusKm}
 </p>
 )}
 <p className="mt-3 text-base leading-[1.7]">
-項目を少し右にフリックすると「ピン留め」ボタンが出て、タップでそのタブの一覧の先頭に固定できます。大きく右にフリックすると、そのままピン留めされます。もう一度同じ操作で外すと元の位置に戻ります。ピン留めは保存され、自動更新で一覧が入れ替わっても、同じお店・同じ内容の項目があれば先頭に残ります。「セール」タブでは、少し左にフリックして「このセールを非表示」ボタンをタップするか、大きく左にフリックすると、そのセールだけを消せます。お店は監視リストに残り、非表示にしたセールは画面下の「非表示にしたセール」から戻せます。お店自体をリストから外すのは「地図」タブだけで、一覧の「リストから外す」ボタンで外せます。外したお店は「地図」タブの画面下の「リストから外したお店」か、設定の「リストから外したお店」から戻せます（「イベント」と「新店」では非表示もリストから外すこともできません）。セールは終了が近い順、「地図」タブのお店の一覧は、選んだ場所から近い順とジャンル別（ジャンルの中は近い順）を切り替えられます。新店はオープン前は予告で表示し、オープン日から1ヶ月間表示します。監視しているお店（監視リスト）は「地図」タブで、場所を中心に半径の円とピンを表示します。
+項目を右にフリックすると「ピン留め」ボタンが出て、タップでそのタブの一覧の先頭に固定できます。カードの半分を超えて右にフリックすると、そのままピン留めされます（半分まではボタン表示です）。もう一度同じ操作で外すと元の位置に戻ります。ピン留めは保存され、自動更新で一覧が入れ替わっても、同じお店・同じ内容の項目があれば先頭に残ります。「セール」タブでは、左にフリックして「このセールを非表示」ボタンをタップするか、カードの半分を超えて左にフリックすると、そのセールだけを消せます（半分まではボタン表示です）。お店は監視リストに残り、非表示にしたセールは画面下の「非表示にしたセール」から戻せます。お店自体をリストから外すのは「地図」タブだけで、一覧の「リストから外す」ボタンで外せます。外したお店は「地図」タブの画面下の「リストから外したお店」か、設定の「リストから外したお店」から戻せます（「イベント」と「新店」では非表示もリストから外すこともできません）。セールは終了が近い順、「地図」タブのお店の一覧は、選んだ場所から近い順とジャンル別（ジャンルの中は近い順）を切り替えられます。新店はオープン前は予告で表示し、オープン日から1ヶ月間表示します。監視しているお店（監視リスト）は「地図」タブで、場所を中心に半径の円とピンを表示します。
 </p>
 <p className="mt-3 text-base leading-[1.7]">あとから設定で変えられます。</p>
 <div className="mt-5 flex flex-col gap-2">
