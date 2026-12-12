@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useRef, useState, type ChangeEvent } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { SafeAreaTopScrim } from "@hatch/space-sdk/client";
+import { MapViewer } from "@hatch/space-sdk/map";
 import {
 BookOpen,
 Check,
@@ -27,6 +28,8 @@ import { cn } from "./lib/utils";
 type EditionData = ApiResponse<typeof api, "getEdition">;
 type Item = NonNullable<EditionData["edition"]>["items"][number];
 type Category = Item["category"];
+type CandidateMapData = ApiResponse<typeof api, "getCandidateMap">;
+type Candidate = CandidateMapData["candidates"][number];
 type ThemeMode = "light" | "dark" | "system";
 
 const CATEGORIES: Array<{ key: Category; label: string }> = [
@@ -161,6 +164,7 @@ const [drawerOpen, setDrawerOpen] = useState(false);
 const [drawerSection, setDrawerSection] = useState<string>("place");
 const [tutorialReopened, setTutorialReopened] = useState(false);
 const [category, setCategory] = useState<Category>("sale");
+const [showMap, setShowMap] = useState(false);
 const [keyword, setKeyword] = useState("");
 const [failedImages, setFailedImages] = useState<ReadonlySet<number>>(new Set());
 const [notice, setNotice] = useState("");
@@ -380,25 +384,35 @@ kmの情報です。次回の更新で新しい条件の情報に変わります
 </Button>
 </div>
 )}
-{data && !edition && (
-<div className="py-10">
-<p className="text-base">まだ情報がありません。毎朝の自動更新で情報が入ります。</p>
-</div>
-)}
-{edition && (
-<>
+{data && (
 <div className="mt-4">
 <TabsList label="カテゴリ">
 {CATEGORIES.map((c) => (
 <TabsTrigger
 key={c.key}
-active={category === c.key}
-onClick={() => setCategory(c.key)}
+active={!showMap && category === c.key}
+onClick={() => {
+setCategory(c.key);
+setShowMap(false);
+}}
 >
 {c.label}
 </TabsTrigger>
 ))}
+<TabsTrigger active={showMap} onClick={() => setShowMap(true)}>
+地図
+</TabsTrigger>
 </TabsList>
+</div>
+)}
+{data && showMap && <CandidateMap themeMode={ui.themeMode} />}
+{data && !showMap && !edition && (
+<div className="py-10">
+<p className="text-base">まだ情報がありません。毎朝の自動更新で情報が入ります。</p>
+</div>
+)}
+{edition && !showMap && (
+<>
 <div className="mt-3">
 <div className="relative w-full">
 <Search
@@ -412,7 +426,6 @@ value={keyword}
 onChange={(event) => setKeyword(event.target.value)}
 className="pl-10"
 />
-</div>
 </div>
 </div>
 
@@ -1048,7 +1061,7 @@ onRadiusChange={setRadiusKm}
 </p>
 )}
 <p className="mt-3 text-base leading-[1.7]">
-不要なお店は、項目を左にフリックして「このお店は不要」で消せます。設定の「不要にしたお店」から戻せます。
+不要なお店は、項目を左にフリックして「このお店は不要」で消せます。設定の「不要にしたお店」から戻せます。監視しているお店（監視リスト）は「地図」タブで、場所を中心に半径の円とピンを表示します。
 </p>
 <p className="mt-3 text-base leading-[1.7]">あとから設定で変えられます。</p>
 <div className="mt-5 flex flex-col gap-2">
@@ -1386,5 +1399,341 @@ onNotice("設定を初期値に戻しました。");
 </DrawerRow>
 </nav>
 </Sheet>
+);
+}
+
+// 監視リストの地図表示。中心は保存された場所、円は保存された半径。
+// ピンは座標が保存された候補だけ。座標が確認できていない店は
+// 「地図なし」として一覧に残し、件数も明示する。
+function circleOverlay(centerLat: number, centerLng: number, radiusKm: number) {
+const points: Array<[number, number]> = [];
+const latRad = (centerLat * Math.PI) / 180;
+for (let i = 0; i <= 72; i += 1) {
+const angle = (i / 72) * Math.PI * 2;
+const dLat = ((radiusKm * Math.cos(angle)) / 6371) * (180 / Math.PI);
+const dLng =
+((radiusKm * Math.sin(angle)) / (6371 * Math.cos(latRad))) *
+(180 / Math.PI);
+points.push([centerLng + dLng, centerLat + dLat]);
+}
+return [
+{
+id: "radius-circle",
+data: {
+type: "FeatureCollection",
+features: [
+{
+type: "Feature",
+properties: { kind: "circle" },
+geometry: { type: "Polygon", coordinates: [points] },
+},
+{
+type: "Feature",
+properties: { kind: "center" },
+geometry: {
+type: "Point",
+coordinates: [centerLng, centerLat],
+},
+},
+],
+},
+layers: [
+{
+id: "radius-circle-fill",
+type: "fill",
+source: "radius-circle",
+filter: ["==", ["get", "kind"], "circle"],
+paint: { "fill-color": "#e0311e", "fill-opacity": 0.08 },
+},
+{
+id: "radius-circle-line",
+type: "line",
+source: "radius-circle",
+filter: ["==", ["get", "kind"], "circle"],
+paint: { "line-color": "#e0311e", "line-width": 2 },
+},
+{
+id: "radius-center",
+type: "circle",
+source: "radius-circle",
+filter: ["==", ["get", "kind"], "center"],
+paint: {
+"circle-radius": 6,
+"circle-color": "#e0311e",
+"circle-stroke-color": "#ffffff",
+"circle-stroke-width": 2,
+},
+},
+],
+},
+];
+}
+
+function CandidateMap({ themeMode }: { themeMode: ThemeMode }) {
+const query = useQuery({
+queryKey: ["candidate-map"],
+queryFn: () => api.getCandidateMap({}),
+});
+const [genre, setGenre] = useState<string>("all");
+const [selectedStore, setSelectedStore] = useState<string | null>(null);
+const [mapUnavailable, setMapUnavailable] = useState(false);
+const [systemDark, setSystemDark] = useState(
+() =>
+typeof window !== "undefined" &&
+window.matchMedia("(prefers-color-scheme: dark)").matches,
+);
+useEffect(() => {
+const media = window.matchMedia("(prefers-color-scheme: dark)");
+const onChange = () => setSystemDark(media.matches);
+media.addEventListener("change", onChange);
+return () => media.removeEventListener("change", onChange);
+}, []);
+const dark = themeMode === "dark" || (themeMode === "system" && systemDark);
+
+const data = query.data;
+const candidates = useMemo(() => data?.candidates ?? [], [data]);
+const genres = useMemo(() => {
+const counts = new Map<string, number>();
+for (const candidate of candidates) {
+counts.set(candidate.genre, (counts.get(candidate.genre) ?? 0) + 1);
+}
+return [...counts.entries()];
+}, [candidates]);
+const filtered = useMemo(
+() =>
+genre === "all"
+? candidates
+: candidates.filter((candidate) => candidate.genre === genre),
+[candidates, genre],
+);
+const pinned = useMemo(
+() =>
+filtered.filter(
+(candidate): candidate is Candidate & { lat: number; lng: number } =>
+candidate.lat !== null && candidate.lng !== null,
+),
+[filtered],
+);
+const unpinned = useMemo(
+() => filtered.filter((candidate) => candidate.lat === null || candidate.lng === null),
+[filtered],
+);
+const selected =
+filtered.find((candidate) => candidate.store === selectedStore) ?? null;
+const selectedIndex = selected
+? pinned.findIndex((candidate) => candidate.store === selected.store)
+: -1;
+
+const centerLat = data?.centerLat ?? null;
+const centerLng = data?.centerLng ?? null;
+const radiusKm = data?.radiusKm ?? 5;
+const overlays = useMemo(
+() =>
+centerLat !== null && centerLng !== null
+? circleOverlay(centerLat, centerLng, radiusKm)
+: [],
+[centerLat, centerLng, radiusKm],
+);
+const zoom =
+centerLat !== null
+? Math.max(
+3,
+Math.min(
+16,
+Math.log2(
+(156543.03392 *
+Math.cos((centerLat * Math.PI) / 180) *
+340) /
+(radiusKm * 2 * 1000),
+),
+),
+)
+: 12;
+
+if (query.isPending) {
+return <p className="py-10 text-base">読み込み中…</p>;
+}
+if (query.isError || !data) {
+return (
+<div className="py-10">
+<p className="text-base font-bold">地図を読み込めませんでした。</p>
+<Button className="mt-3" onClick={() => query.refetch()}>
+再試行
+</Button>
+</div>
+);
+}
+if (candidates.length === 0) {
+return (
+<p className="py-10 text-base">
+監視リストがまだありません。毎朝の自動更新で作られます。
+</p>
+);
+}
+
+const totalPinned = candidates.filter(
+(candidate) => candidate.lat !== null && candidate.lng !== null,
+).length;
+const conditionChanged =
+data.candidatePlace !== null && data.candidatePlace !== data.place;
+
+return (
+<section aria-label="監視リストの地図" className="mt-3">
+<p className="text-base font-bold leading-[1.5]">
+{data.candidatePlace ?? data.place}から半径{radiusKm}kmの監視リスト
+{candidates.length}件
+</p>
+<p className="mt-0.5 text-sm leading-[1.5] text-[var(--dim)]">
+{totalPinned}件をピンで表示しています。
+{candidates.length - totalPinned > 0
+? `${candidates.length - totalPinned}件は座標が確認できていないため、地図に出ていません（一覧に「地図なし」と表示）。`
+: "座標が確認できていないお店はありません。"}
+</p>
+{conditionChanged && (
+<p
+role="status"
+className="mt-2 rounded-[var(--radius)] bg-[var(--warn-bg)] px-3 py-2 text-base font-bold leading-[1.5] text-[var(--warn-text)]"
+>
+場所が変わりました。表示中は{data.candidatePlace}
+の監視リストです。次回の更新で新しい場所のリストに変わります。
+</p>
+)}
+
+<div className="mt-3 flex items-center gap-2">
+<label htmlFor="candidate-genre" className="shrink-0 text-base font-bold leading-[1.5]">
+業種
+</label>
+<select
+id="candidate-genre"
+value={genre}
+onChange={(event) => {
+setGenre(event.target.value);
+setSelectedStore(null);
+}}
+className="min-h-11 min-w-0 flex-1 rounded-[var(--radius)] border border-[var(--border-strong)] bg-[var(--surface)] px-3 py-1 text-base leading-[1.5] text-[var(--text)]"
+>
+<option value="all">すべて（{candidates.length}件）</option>
+{genres.map(([name, count]) => (
+<option key={name} value={name}>
+{name}（{count}件）
+</option>
+))}
+</select>
+</div>
+
+{centerLat === null || centerLng === null ? (
+<p className="mt-3 text-base leading-[1.7]">
+中心の場所の座標が確認できていないため、地図を表示できません。下の一覧で確認してください。
+</p>
+) : mapUnavailable ? (
+<div className="mt-3">
+<p className="text-base leading-[1.7]">
+地図を表示できないため、監視リスト全体の静止画を表示しています。絞り込みは下の一覧に効きます。
+</p>
+{data.fallbackImageUrl && (
+<>
+<img
+src={data.fallbackImageUrl}
+alt={`${data.candidatePlace ?? data.place}から半径${radiusKm}kmの監視リストの地図`}
+width={800}
+height={600}
+className="mt-2 h-auto w-full rounded-[var(--radius)] border border-[var(--border)]"
+/>
+<a
+href="https://www.facebook.com/maps/attribution_terms"
+target="_blank"
+rel="noopener noreferrer"
+className="mt-1 block text-sm leading-[1.5] text-[var(--dim)] underline"
+>
+© OpenStreetMap contributors, Map Data Legal Notices
+</a>
+</>
+)}
+</div>
+) : (
+<div className="mt-3 overflow-hidden rounded-[var(--radius)] border border-[var(--border)]">
+<MapViewer
+places={pinned.map((candidate) => ({
+label: candidate.store,
+lat: candidate.lat,
+lng: candidate.lng,
+}))}
+overlays={overlays}
+baseStyle={dark ? "dark" : "light"}
+center={{ lat: centerLat, lng: centerLng }}
+zoom={zoom}
+selectedIndex={selectedIndex >= 0 ? selectedIndex : null}
+onSelectPlace={(index) =>
+setSelectedStore(index === null ? null : (pinned[index]?.store ?? null))
+}
+onUnavailable={() => setMapUnavailable(true)}
+className="h-[26rem] w-full"
+/>
+</div>
+)}
+
+{selected && (
+<div className="mt-3 rounded-[var(--radius)] bg-[var(--surface-alt)] px-3 py-2">
+<p className="break-words text-base font-bold leading-[1.5]">
+{selected.store}
+</p>
+<p className="mt-0.5 flex flex-wrap items-center gap-x-2 gap-y-1 text-sm leading-[1.5] text-[var(--dim)]">
+<Badge variant="secondary">{selected.genre}</Badge>
+{selected.address && <span>{selected.address}</span>}
+{(selected.lat === null || selected.lng === null) && (
+<span className="font-bold text-[var(--warn-text)]">
+座標が確認できていないため地図に出ていません
+</span>
+)}
+</p>
+{selected.url && (
+<a
+href={selected.url}
+target="_blank"
+rel="noreferrer"
+className="mt-1 inline-flex min-h-11 items-center text-base font-bold leading-[1.5] text-[var(--link)] underline"
+>
+お店のページを開く
+</a>
+)}
+</div>
+)}
+
+<ul className="mt-3 divide-y divide-[var(--border)] border-y border-[var(--border)]">
+{filtered.map((candidate) => {
+const isPinned = candidate.lat !== null && candidate.lng !== null;
+const isSelected = candidate.store === selectedStore;
+return (
+<li key={candidate.store}>
+<button
+type="button"
+aria-pressed={isSelected}
+onClick={() => setSelectedStore(isSelected ? null : candidate.store)}
+className={cn(
+"flex min-h-11 w-full items-center gap-2 px-1 py-2 text-left",
+isSelected && "bg-[var(--accent-soft)]",
+)}
+>
+<span className="min-w-0 flex-1">
+<span className="block break-words text-base font-bold leading-[1.5]">
+{candidate.store}
+</span>
+<span className="block break-words text-sm leading-[1.5] text-[var(--dim)]">
+{candidate.genre}
+{candidate.address ? `・${candidate.address}` : ""}
+</span>
+</span>
+{!isPinned && <Badge>地図なし</Badge>}
+</button>
+</li>
+);
+})}
+</ul>
+{unpinned.length > 0 && (
+<p className="mt-2 text-sm leading-[1.5] text-[var(--dim)]">
+「地図なし」は座標が確認できていないお店です（{unpinned.length}件）。
+</p>
+)}
+</section>
 );
 }

@@ -22,6 +22,7 @@ import type { BatchItem } from "drizzle-orm/batch";
 import * as schema from "./schema";
 import { INITIAL_EDITION } from "./initialEdition";
 import { logoForStore } from "./storeLogos";
+import { CANDIDATE_CENTER, CANDIDATE_COORDS } from "./candidateCoords";
 import { imageContracts } from "@space/privileged";
 
 const REFRESH_KEY = "deals";
@@ -156,6 +157,116 @@ store.startsWith(`${name}（`) ||
 store.startsWith(`${name}/`) ||
 store.startsWith(`${name}／`),
 );
+}
+
+async function loadCandidateMeta(ctx: Ctx) {
+const db = ctx.db<typeof schema>();
+const rows = await db
+.select()
+.from(schema.candidateMeta)
+.where(eq(schema.candidateMeta.id, 1))
+.limit(1);
+return rows[0] ?? null;
+}
+
+async function loadCandidateRows(ctx: Ctx) {
+const db = ctx.db<typeof schema>();
+return db
+.select()
+.from(schema.candidateStores)
+.orderBy(asc(schema.candidateStores.sortOrder));
+}
+
+/**
+ * Regenerates the stored static map image (center, radius circle, and a
+ * pin for every mapped candidate that is not 不要） shown when the
+ * interactive map cannot run. The image bytes are fetched once here and
+ * kept in ctx.blobs; the page never loads the static endpoint directly.
+ * On any failure the stored image is cleared rather than left stale, so
+ * an excluded store never stays visible in the fallback.
+ */
+async function refreshMapFallback(ctx: Ctx): Promise<boolean> {
+const db = ctx.db<typeof schema>();
+const meta = await loadCandidateMeta(ctx);
+const clear = async () => {
+if (meta?.fallbackImageBlobKey) {
+await db
+.update(schema.candidateMeta)
+.set({ fallbackImageBlobKey: null })
+.where(eq(schema.candidateMeta.id, 1));
+}
+return false;
+};
+if (!meta || meta.centerLat === null || meta.centerLng === null) {
+return clear();
+}
+const settings = await loadSettings(ctx);
+const radiusKm = settings.radiusKm;
+const excluded = await loadExcludedStores(ctx);
+const rows = await loadCandidateRows(ctx);
+const pinned = rows.filter(
+(row) =>
+row.lat !== null &&
+row.lng !== null &&
+!isExcludedStore(row.store, excluded),
+);
+const centerLat = meta.centerLat;
+const centerLng = meta.centerLng;
+// Zoom so the radius circle fits the 800x600 frame with margin.
+const metersPerPixelAtZoom0 = 156543.03392 * Math.cos((centerLat * Math.PI) / 180);
+const zoom = Math.max(
+3,
+Math.min(
+16,
+Math.floor(
+Math.log2((metersPerPixelAtZoom0 * 520) / (radiusKm * 2 * 1000)),
+),
+),
+);
+const params = new URLSearchParams({
+v: "2067",
+ccb: "4-4",
+center: `${centerLat},${centerLng}`,
+zoom: String(zoom),
+size: "800x600",
+scale: "2",
+language: "ja",
+show_attribution: "1",
+_nc_client_caller: "Muse_Artifact",
+_nc_client_id: "artifact_static",
+});
+const markers = [
+`scale:2|${centerLat},${centerLng}`,
+...pinned.map((row) => `${row.lat},${row.lng}`),
+];
+params.set("markers", markers.join("|"));
+params.set(
+"circles",
+`color:0xe0311eff|fillcolor:0xe0311e22|weight:3|${centerLat},${centerLng}|${radiusKm}k`,
+);
+try {
+const response = await fetch(
+`https://external.xx.fbcdn.net/static_map.php?${params.toString()}`,
+{ signal: AbortSignal.timeout(20000) },
+);
+if (!response.ok) return clear();
+const contentType = (response.headers.get("content-type") ?? "")
+.split(";")[0]
+?.trim()
+.toLowerCase();
+if (contentType !== "image/png") return clear();
+const bytes = await response.arrayBuffer();
+if (bytes.byteLength === 0 || bytes.byteLength > 8_000_000) return clear();
+const key = "map-fallback/v1.png";
+await ctx.blobs.put(key, bytes, { contentType: "image/png" });
+await db
+.update(schema.candidateMeta)
+.set({ fallbackImageBlobKey: key })
+.where(eq(schema.candidateMeta.id, 1));
+return true;
+} catch {
+return clear();
+}
 }
 
 async function loadEdition(ctx: Ctx) {
@@ -426,6 +537,7 @@ return [
 "- セールとイベントの監視対象はチェーン店だけにする。チェーン店とは、同じブランドで複数店舗を展開する店をいう。全国チェーンに加え、五味八珍や炭焼きレストランさわやかのような、地域で複数店舗を展開するローカルチェーンも含める（この2つは例であり、固定リストではない）。個人経営・単独店舗の店は、業種が合ってもセール・イベントの候補リストに入れず、セール・イベントにも載せない。複数店舗の展開を確認できない店は個人経営として扱い、セール・イベントの対象にしない。チェーンで運営される商業施設そのものと、その中のチェーン店テナントは対象になる。公共・文化施設、単独のイベント会場、自治体・地域の祭りなど、チェーン店でない主催者のイベントは載せない。",
 "- 新店情報だけは個人経営も対象にする。新店の発見経路（地域メディアの新店記事、商業施設のお知らせ、地図・店舗検索の新店情報等）では個人経営も拾い、新店カテゴリに載せる。個人経営のオープン記念セールは、セールカテゴリではなく新店として扱う範囲で載せる。個人経営の通常のセール・イベント・閉店セールは載せない。新店として見つけた個人経営の店は候補リストには入れない（入れるとセール・イベントの監視対象になってしまう）。チェーン店の新店は候補リストにも加える。",
 "- まず getCandidates で保存済み候補リストを見る。候補が空のとき（初回）、保存済みの場所・半径が今の条件と違うとき（場所や半径が変わったとき）、前回の洗い出し日（enumeratedDateIso）から7日以上たったとき（週1回の洗い替え）は、業種ごとの洗い出しをやり直して候補リストを作り直し、saveCandidates で保存する（enumeratedDateIso は今日）。それ以外の毎朝は、保存済み候補（チェーン店）すべてについてセール・割引・イベントの有無を確認し、あわせて新店（個人経営を含む）・チェーン店の閉店・移転の差分を確認して候補リストを更新し、saveCandidates で保存し直す（enumeratedDateIso は前回の洗い出し日のまま変えない）。閉店が確認できたチェーン店は候補から外す。保存済み候補に個人経営・単独店舗・公共施設が混ざっていたら、新しい基準に合わせて外す。",
+"- 候補リストは地図表示にも使う。saveCandidates には、中心の場所の座標（centerLat / centerLng）と、各候補の住所から取得した座標（lat / lng）を付ける。座標は住所のジオコーディング、または地図・店舗検索で店そのものを特定して取得し、町名・市区町村の中心のような粗い座標や、別の店の座標は付けない。商業施設内のテナントは、その施設の座標でよい。座標が確認できない店は lat / lng を省略する（地図に出ない店として一覧に表示される。推測で付けない）。既に保存済みの座標は getCandidates で返るので、そのまま引き継ぎ、毎回取得し直さない。座標を取得するのは、新しく候補に入る店、移転した店、住所が変わった店、中心の場所が変わったときだけ。住所は番地まで書く（町名だけの住所は座標が取れないことがある）。",
 "- 洗い出しは次の順序で行う。1. 業種と地区で分けて、圏内の店を洗い出す。この段階では全国チェーン、ローカルチェーン、個人経営を区別せず拾う。どのローカルチェーンがあるかは分からないから洗い出すのであり、チェーン名を知らないと探せない形（ローカルチェーンを別に探す経路）は作らない。2. 洗い出した店について、チェーン店かどうかを判定する（複数店舗を展開しているか、公式サイトに店舗一覧があるか）。3. チェーン店だけをセール・イベントの監視リストに入れる。個人経営は新店情報の対象としてだけ扱う。対象業種は、日常的に利用し、割引やクーポン、体験で得をする業種だけにする。小売（スーパー、ドラッグストア、コンビニ、衣料・生活用品、家電、ホームセンター等）に加え、消費者向けサービス業では、飲食、美容・理容、エステ・リラクゼーション、整体・接骨、フィットネス、習い事・スクール、レジャー・映画・カラオケ・ボウリング・ゲーム、温泉・日帰り入浴、クリーニング、写真館、ペット関連、ガソリンスタンド、洗車・車検・整備、レンタル、家事代行、小規模な修理など、日常利用で割引が効くものを入れる。公共・文化施設はチェーン店ではないため入れない。不動産、葬儀、結婚式場、自動車販売、大規模リフォーム、保険・金融、士業など、高額・低頻度・契約前提のものは入れない。この業種一覧は例であり上限にしない。新しい業種は、日常的に利用し割引やクーポン、体験で得をするかどうかという基準に合うかで判断する。チェーン店の新店・閉店情報も候補へ反映する。個人経営の新店は候補に入れず、新店情報としてだけ拾う。",
 "- 割引の表示に法的な制限がある分野が基準に合って候補に入る場合は、公式に公表されている企画だけを対象にし、誇大な表現をしない。確認できない割引は載せない。",
 "- 洗い出しは複数の経路で行い、1つのリストに頼らない：地図・店舗検索（場所名＋業種で検索）、チェーン公式の店舗案内・店舗検索、商業施設のテナント一覧（施設ごとに全テナントを洗う）、チラシ集約サイト（トクバイ等の業種別掲載店舗一覧を全件見る）、地域メディアの新店・閉店・移転情報。経路どうしで突き合わせ、1つの経路でしか出てこない店も洗い出し結果に残し、チェーン判定にかける。検索は料理名・商品名ではなく業種名で行う（例：「場所名 飲食店」「場所名 ファミリーレストラン」「場所名 スーパー」「場所名 ドラッグストア」）。地図・店舗検索のカテゴリ検索を使い、結果を最後まで確認する。料理名や商品名での検索を洗い出しの経路にしない。業種は業種名の範囲で細分化する（例：飲食店、ファミリーレストラン、和食レストラン、中華料理店、寿司店、焼肉店、カフェ、ファストフード店。スーパー、食品スーパー、ディスカウントスーパー）。大まかな業種名だけの検索は上位の全国チェーンに寄り、ローカルチェーンが漏れるため、細分化した業種名でも検索し、カテゴリ検索の結果は最後まで見る。洗い出した店は、公式の店舗一覧等で複数店舗の展開を確認できたものだけを候補に入れる。運営会社名や旧ブランド名が店名と違うチェーンは、店名に運営会社・旧名を併記して候補に残す（例：店名が変わっていても公式サイトの会社名で確認できる形にする）。",
@@ -512,6 +624,9 @@ place: args.place,
 radiusKm: args.radiusKm,
 tutorialDone: current.tutorialDone,
 });
+if (args.radiusKm !== current.radiusKm) {
+await refreshMapFallback(ctx);
+}
 ctx.invalidateQueries();
 return saved;
 },
@@ -629,6 +744,7 @@ await db
 .insert(schema.excludedStores)
 .values({ store: args.store })
 .onConflictDoNothing();
+await refreshMapFallback(ctx);
 ctx.invalidateQueries();
 return { store: args.store, excludedStores: await loadExcludedStores(ctx) };
 },
@@ -644,6 +760,7 @@ const db = ctx.db<typeof schema>();
 await db
 .delete(schema.excludedStores)
 .where(eq(schema.excludedStores.store, args.store));
+await refreshMapFallback(ctx);
 ctx.invalidateQueries();
 return { store: args.store, excludedStores: await loadExcludedStores(ctx) };
 },
@@ -651,41 +768,40 @@ return { store: args.store, excludedStores: await loadExcludedStores(ctx) };
 
 getCandidates: defineAction({
 description:
-"Returns the saved candidate store list (chain stores only, including local chains, for sale/event monitoring; genre-by-genre enumeration for the saved place/radius, reused every morning) with its condition and last full-enumeration date. Empty candidates or a condition mismatch means a full enumeration is needed. Independently owned stores are not candidates; they appear only as new-store items.",
+"Returns the saved candidate store list (chain stores only, including local chains, for sale/event monitoring; genre-by-genre enumeration for the saved place/radius, reused every morning) with its condition, last full-enumeration date, the center coordinates, and each store's saved coordinates (lat/lng, null when unresolved). Carry the coordinates forward into saveCandidates instead of re-resolving them; only resolve coordinates for new, moved, or address-changed stores. Empty candidates or a condition mismatch means a full enumeration is needed. Independently owned stores are not candidates; they appear only as new-store items.",
 request: z.object({}),
 response: z.object({
 place: z.string().nullable(),
 radiusKm: z.number().int().nullable(),
 enumeratedDateIso: z.string().nullable(),
+centerLat: z.number().nullable(),
+centerLng: z.number().nullable(),
 candidates: z.array(
 z.object({
 store: z.string(),
 genre: z.string(),
 address: z.string().nullable(),
+lat: z.number().nullable(),
+lng: z.number().nullable(),
 url: z.string().nullable(),
 }),
 ),
 }),
 async handler(ctx) {
-const db = ctx.db<typeof schema>();
-const metaRows = await db
-.select()
-.from(schema.candidateMeta)
-.where(eq(schema.candidateMeta.id, 1))
-.limit(1);
-const meta = metaRows[0];
-const rows = await db
-.select()
-.from(schema.candidateStores)
-.orderBy(asc(schema.candidateStores.sortOrder));
+const meta = await loadCandidateMeta(ctx);
+const rows = await loadCandidateRows(ctx);
 return {
 place: meta?.place ?? null,
 radiusKm: meta?.radiusKm ?? null,
 enumeratedDateIso: meta?.enumeratedDateIso ?? null,
+centerLat: meta?.centerLat ?? null,
+centerLng: meta?.centerLng ?? null,
 candidates: rows.map((row) => ({
 store: row.store,
 genre: row.genre,
 address: row.address,
+lat: row.lat,
+lng: row.lng,
 url: row.url,
 })),
 };
@@ -694,7 +810,7 @@ url: row.url,
 
 saveCandidates: defineAction({
 description:
-"Saves the candidate store list (chain stores only, including local chains; no independently owned stores or public facilities) for the saved place/radius, replacing the previous list. Pass enumeratedDateIso as today after a full genre-by-genre enumeration (first run, condition change, or weekly rebuild), or keep the previous enumeratedDateIso for a daily diff update (new/closed/relocated only).",
+"Saves the candidate store list (chain stores only, including local chains; no independently owned stores or public facilities) for the saved place/radius, replacing the previous list. Pass enumeratedDateIso as today after a full genre-by-genre enumeration (first run, condition change, or weekly rebuild), or keep the previous enumeratedDateIso for a daily diff update (new/closed/relocated only). Include centerLat/centerLng for the center place and lat/lng per store resolved from its address (mall tenants may use the facility coordinates); omit lat/lng when a store's coordinates cannot be confirmed — never guess or use a town/city centroid. Coordinates already saved are carried forward by the server when omitted for the same store and address, so do not re-resolve them every day.",
 request: z.object({
 place: z.string().trim().min(1).max(100),
 radiusKm: z.number().int().min(1).max(20),
@@ -702,12 +818,16 @@ enumeratedDateIso: z
 .string()
 .trim()
 .regex(/^\d{4}-\d{2}-\d{2}$/, "日付は YYYY-MM-DD で指定してください"),
+centerLat: z.number().min(-90).max(90).nullable().optional().default(null),
+centerLng: z.number().min(-180).max(180).nullable().optional().default(null),
 candidates: z
 .array(
 z.object({
 store: z.string().trim().min(1).max(200),
 genre: z.string().trim().min(1).max(100),
 address: z.string().trim().max(300).nullable().optional().default(null),
+lat: z.number().min(-90).max(90).nullable().optional().default(null),
+lng: z.number().min(-180).max(180).nullable().optional().default(null),
 url: z
 .string()
 .trim()
@@ -723,7 +843,12 @@ message: "URLはhttp/httpsのURLで指定してください",
 .min(1)
 .max(1000),
 }),
-response: z.object({ ok: z.boolean(), total: z.number().int() }),
+response: z.object({
+ok: z.boolean(),
+total: z.number().int(),
+pinned: z.number().int(),
+unpinned: z.number().int(),
+}),
 async handler(ctx, args) {
 const settings = await loadSettings(ctx);
 if (args.place !== settings.place || args.radiusKm !== settings.radiusKm) {
@@ -732,11 +857,49 @@ throw new Error(
 );
 }
 const db = ctx.db<typeof schema>();
+// Coordinates are resolved once and carried forward: when the caller
+// omits them for a store whose name and address are unchanged, keep
+// the stored pair instead of dropping the pin.
+const previousMeta = await loadCandidateMeta(ctx);
+const previousRows = await loadCandidateRows(ctx);
+const previousByStore = new Map(previousRows.map((row) => [row.store, row]));
+const resolved = args.candidates.map((candidate) => {
+let lat = candidate.lat ?? null;
+let lng = candidate.lng ?? null;
+if (lat === null || lng === null) {
+lat = null;
+lng = null;
+const previous = previousByStore.get(candidate.store);
+if (
+previous &&
+previous.lat !== null &&
+previous.lng !== null &&
+(previous.address ?? null) === (candidate.address ?? null)
+) {
+lat = previous.lat;
+lng = previous.lng;
+}
+}
+return { ...candidate, lat, lng };
+});
+const centerLat =
+args.centerLat ??
+(previousMeta && previousMeta.place === args.place
+? previousMeta.centerLat
+: null);
+const centerLng =
+args.centerLng ??
+(previousMeta && previousMeta.place === args.place
+? previousMeta.centerLng
+: null);
 const metaValues = {
 id: 1,
 place: args.place,
 radiusKm: args.radiusKm,
 enumeratedDateIso: args.enumeratedDateIso,
+centerLat,
+centerLng,
+fallbackImageBlobKey: previousMeta?.fallbackImageBlobKey ?? null,
 updatedAt: new Date(),
 };
 const statements: BatchItem<"sqlite">[] = [
@@ -746,10 +909,12 @@ db
 .values(metaValues)
 .onConflictDoUpdate({ target: schema.candidateMeta.id, set: metaValues }),
 db.insert(schema.candidateStores).values(
-args.candidates.map((candidate, index) => ({
+resolved.map((candidate, index) => ({
 store: candidate.store,
 genre: candidate.genre,
 address: candidate.address ?? null,
+lat: candidate.lat,
+lng: candidate.lng,
 url: candidate.url ?? null,
 sortOrder: index,
 })),
@@ -757,8 +922,121 @@ sortOrder: index,
 ];
 const [first, ...rest] = statements;
 if (first) await db.batch([first, ...rest]);
+await refreshMapFallback(ctx);
 ctx.invalidateQueries();
-return { ok: true, total: args.candidates.length };
+const pinned = resolved.filter(
+(candidate) => candidate.lat !== null && candidate.lng !== null,
+).length;
+return {
+ok: true,
+total: resolved.length,
+pinned,
+unpinned: resolved.length - pinned,
+};
+},
+}),
+
+getCandidateMap: defineAction({
+description:
+"Returns the watch-list map data: the saved place/radius, the candidate list's condition and center coordinates, every candidate store with its genre, address, and saved coordinates (lat/lng null means unmapped), excluding 不要 stores, plus the stored static fallback image URL when available.",
+request: z.object({}),
+response: z.object({
+place: z.string(),
+radiusKm: z.number().int(),
+candidatePlace: z.string().nullable(),
+candidateRadiusKm: z.number().int().nullable(),
+centerLat: z.number().nullable(),
+centerLng: z.number().nullable(),
+fallbackImageUrl: z.string().nullable(),
+candidates: z.array(
+z.object({
+store: z.string(),
+genre: z.string(),
+address: z.string().nullable(),
+lat: z.number().nullable(),
+lng: z.number().nullable(),
+url: z.string().nullable(),
+}),
+),
+}),
+async handler(ctx) {
+const settings = await loadSettings(ctx);
+const meta = await loadCandidateMeta(ctx);
+const excluded = await loadExcludedStores(ctx);
+const rows = await loadCandidateRows(ctx);
+return {
+place: settings.place,
+radiusKm: settings.radiusKm,
+candidatePlace: meta?.place ?? null,
+candidateRadiusKm: meta?.radiusKm ?? null,
+centerLat: meta?.centerLat ?? null,
+centerLng: meta?.centerLng ?? null,
+fallbackImageUrl: meta?.fallbackImageBlobKey
+? await ctx.blobs.getUrl(meta.fallbackImageBlobKey)
+: null,
+candidates: rows
+.filter((row) => !isExcludedStore(row.store, excluded))
+.map((row) => ({
+store: row.store,
+genre: row.genre,
+address: row.address,
+lat: row.lat,
+lng: row.lng,
+url: row.url,
+})),
+};
+},
+}),
+
+applyCandidateCoords: defineAction({
+description:
+"Writes the recorded coordinates (resolved from store addresses on 2026-12-13 for the 磐田駅 radius-5km candidate list) into the stored candidate rows matched by store name, sets the center coordinates when the candidate condition is 磐田駅, and regenerates the static fallback map image. Stores with no recorded coordinates stay unmapped. Safe to run again; returns total, pinned, and unpinned counts.",
+request: z.object({}),
+response: z.object({
+total: z.number().int(),
+pinned: z.number().int(),
+unpinned: z.number().int(),
+matched: z.number().int(),
+fallback: z.boolean(),
+}),
+async handler(ctx) {
+const db = ctx.db<typeof schema>();
+const rows = await loadCandidateRows(ctx);
+const byStore = new Map(CANDIDATE_COORDS.map((entry) => [entry.store, entry]));
+let matched = 0;
+for (const row of rows) {
+const entry = byStore.get(row.store);
+if (!entry) continue;
+matched += 1;
+await db
+.update(schema.candidateStores)
+.set({ address: entry.address, lat: entry.lat, lng: entry.lng })
+.where(eq(schema.candidateStores.id, row.id));
+}
+const meta = await loadCandidateMeta(ctx);
+if (meta && meta.place === CANDIDATE_CENTER.place) {
+await db
+.update(schema.candidateMeta)
+.set({
+centerLat: CANDIDATE_CENTER.lat,
+centerLng: CANDIDATE_CENTER.lng,
+updatedAt: new Date(),
+})
+.where(eq(schema.candidateMeta.id, 1));
+}
+const fallback = await refreshMapFallback(ctx);
+const after = await loadCandidateRows(ctx);
+const pinned = after.filter(
+(row) => row.lat !== null && row.lng !== null,
+).length;
+ctx.invalidateQueries();
+return {
+total: after.length,
+pinned,
+unpinned: after.length - pinned,
+matched,
+fallback,
+};
 },
 }),
 

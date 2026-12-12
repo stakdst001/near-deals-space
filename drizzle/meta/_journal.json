@@ -64,6 +64,13 @@
       "when": 1797085541399,
       "tag": "0009_candidate_stores_list",
       "breakpoints": true
+    },
+    {
+      "idx": 9,
+      "version": "6",
+      "when": 1797087808816,
+      "tag": "0010_candidate_map_coordinates",
+      "breakpoints": true
     }
   ]
 }

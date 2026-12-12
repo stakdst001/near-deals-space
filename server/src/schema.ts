@@ -2,7 +2,7 @@
 // and the latest daily edition of deals for that condition
 // (one edition row + its items). A refresh replaces the whole edition.
 
-import { integer, sqliteTable, text } from "drizzle-orm/sqlite-core";
+import { integer, real, sqliteTable, text } from "drizzle-orm/sqlite-core";
 
 /** Single row (id = 1): the center place and radius the user chose. */
 export const settings = sqliteTable("settings", {
@@ -77,6 +77,11 @@ export const candidateMeta = sqliteTable("candidate_meta", {
   radiusKm: integer("radius_km").notNull(),
   /** Date (Asia/Tokyo, YYYY-MM-DD) of the last full genre-by-genre enumeration. Daily diff updates keep this date. */
   enumeratedDateIso: text("enumerated_date_iso").notNull(),
+  /** Coordinates of the center place, resolved once and carried forward; null until resolved. The map centers here and draws the radius circle. */
+  centerLat: real("center_lat"),
+  centerLng: real("center_lng"),
+  /** Owned static map image (all pins + radius circle) shown when the interactive map cannot run; regenerated when candidates or exclusions change. */
+  fallbackImageBlobKey: text("fallback_image_blob_key"),
   updatedAt: integer("updated_at", { mode: "timestamp_ms" })
     .notNull()
     .$defaultFn(() => new Date()),
@@ -97,6 +102,9 @@ export const candidateStores = sqliteTable("candidate_stores", {
   /** Genre used in the enumeration, e.g. スーパー / 飲食 / ガソリンスタンド. */
   genre: text("genre").notNull(),
   address: text("address"),
+  /** Coordinates resolved from the address, saved so they are not re-fetched daily; null renders in the unmapped list instead of a pin. */
+  lat: real("lat"),
+  lng: real("lng"),
   /** Official store page or listing URL, when known. */
   url: text("url"),
   sortOrder: integer("sort_order").notNull(),
