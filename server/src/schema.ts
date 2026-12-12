@@ -90,6 +90,23 @@ export const pinnedItems = sqliteTable("pinned_items", {
     .$defaultFn(() => new Date()),
 });
 
+/**
+ * Sale items hidden with このセールを非表示 (left flick on the セール
+ * tab). Keyed by store + title, so the same sale stays hidden when the
+ * morning refresh replaces the edition; the store itself stays on the
+ * watch list and its other sales still show. Restoring from the sale
+ * tab's footer deletes the row. Detail is kept for the footer listing.
+ */
+export const hiddenSales = sqliteTable("hidden_sales", {
+  id: integer("id").primaryKey({ autoIncrement: true }),
+  store: text("store").notNull(),
+  title: text("title").notNull().default(""),
+  detail: text("detail").notNull().default(""),
+  createdAt: integer("created_at", { mode: "timestamp_ms" })
+    .notNull()
+    .$defaultFn(() => new Date()),
+});
+
 /** Single row (id = 1): condition and date of the last full candidate enumeration. */
 export const candidateMeta = sqliteTable("candidate_meta", {
   id: integer("id").primaryKey(),

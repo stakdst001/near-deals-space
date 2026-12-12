@@ -92,6 +92,13 @@
       "when": 1797094385573,
       "tag": "0013_pinned_items",
       "breakpoints": true
+    },
+    {
+      "idx": 13,
+      "version": "6",
+      "when": 1797094936487,
+      "tag": "0014_hidden_sales",
+      "breakpoints": true
     }
   ]
 }

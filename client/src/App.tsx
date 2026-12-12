@@ -545,6 +545,12 @@ const cqw = units > 0 ? 92 / units : 92;
 return `clamp(${minRem}rem, ${cqw.toFixed(2)}cqw, ${maxRem}rem)`;
 }
 
+// The undo bar after リストから外す (map tab) or このセールを非表示
+// (sale tab); only the most recent removal can be undone from the bar.
+type UndoAction =
+| { kind: "exclude"; store: string }
+| { kind: "hide"; store: string; title: string };
+
 export function App() {
 const queryClient = useQueryClient();
 const [ui, setUi] = useState<UiSettings>(loadUiSettings);
@@ -558,7 +564,7 @@ const [keyword, setKeyword] = useState("");
 const [failedImages, setFailedImages] = useState<ReadonlySet<number>>(new Set());
 const [notice, setNotice] = useState("");
 const [openItem, setOpenItem] = useState<{ id: number; side: RevealSide } | null>(null);
-const [undoStore, setUndoStore] = useState<string | null>(null);
+const [undo, setUndo] = useState<UndoAction | null>(null);
 
 const query = useQuery({
 queryKey: ["edition"],
@@ -693,7 +699,7 @@ candidates: prev.candidates.filter(
 : prev,
 );
 setOpenItem(null);
-setUndoStore(store);
+setUndo({ kind: "exclude", store });
 return { prevEdition, prevMap };
 },
 onSuccess: () => scheduleFallbackRegen(),
@@ -704,7 +710,9 @@ queryClient.setQueryData(["edition"], context.prevEdition);
 if (context?.prevMap) {
 queryClient.setQueryData(["candidate-map"], context.prevMap);
 }
-setUndoStore((current) => (current === store ? null : current));
+setUndo((current) =>
+current?.kind === "exclude" && current.store === store ? null : current,
+);
 setNotice(error instanceof Error ? error.message : "リストから外せませんでした。");
 },
 onSettled: invalidate,
@@ -730,7 +738,9 @@ excludedStores: prev.excludedStores.filter((name) => name !== store),
 queryClient.setQueryData<CandidateMapData>(["candidate-map"], (prev) =>
 prev ? { ...prev, fallbackImageUrl: null } : prev,
 );
-setUndoStore((current) => (current === store ? null : current));
+setUndo((current) =>
+current?.kind === "exclude" && current.store === store ? null : current,
+);
 return { prevEdition, prevMap };
 },
 onSuccess: (result) => {
@@ -743,6 +753,100 @@ queryClient.setQueryData(["edition"], context.prevEdition);
 }
 if (context?.prevMap) {
 queryClient.setQueryData(["candidate-map"], context.prevMap);
+}
+setNotice(error instanceof Error ? error.message : "戻せませんでした。");
+},
+onSettled: invalidate,
+});
+
+type HideSaleArgs = { store: string; title: string; detail: string };
+const hideSale = useMutation({
+mutationFn: (args: HideSaleArgs) => api.hideSale(args),
+// Optimistic: only this sale item disappears; the store stays on the
+// watch list and its other sales remain. The footer entry appears at
+// once so it can be restored from there.
+onMutate: async (args) => {
+await queryClient.cancelQueries({ queryKey: ["edition"] });
+const prevEdition = queryClient.getQueryData<EditionData>(["edition"]);
+queryClient.setQueryData<EditionData>(["edition"], (prev) =>
+prev
+? {
+...prev,
+hiddenSales: [
+...prev.hiddenSales.filter(
+(row) => !(row.store === args.store && row.title === args.title),
+),
+{ store: args.store, title: args.title, detail: args.detail },
+],
+edition: prev.edition
+? {
+...prev.edition,
+items: prev.edition.items.filter(
+(item) =>
+!(
+item.category === "sale" &&
+item.store === args.store &&
+item.title === args.title
+),
+),
+}
+: null,
+}
+: prev,
+);
+setOpenItem(null);
+setUndo({ kind: "hide", store: args.store, title: args.title });
+return { prevEdition };
+},
+onError: (error, args, context) => {
+if (context?.prevEdition) {
+queryClient.setQueryData(["edition"], context.prevEdition);
+}
+setUndo((current) =>
+current?.kind === "hide" &&
+current.store === args.store &&
+current.title === args.title
+? null
+: current,
+);
+setNotice(
+error instanceof Error ? error.message : "セールを非表示にできませんでした。",
+);
+},
+onSettled: invalidate,
+});
+
+const restoreHiddenSale = useMutation({
+mutationFn: (args: { store: string; title: string }) =>
+api.restoreHiddenSale(args),
+onMutate: async (args) => {
+await queryClient.cancelQueries({ queryKey: ["edition"] });
+const prevEdition = queryClient.getQueryData<EditionData>(["edition"]);
+queryClient.setQueryData<EditionData>(["edition"], (prev) =>
+prev
+? {
+...prev,
+hiddenSales: prev.hiddenSales.filter(
+(row) => !(row.store === args.store && row.title === args.title),
+),
+}
+: prev,
+);
+setUndo((current) =>
+current?.kind === "hide" &&
+current.store === args.store &&
+current.title === args.title
+? null
+: current,
+);
+return { prevEdition };
+},
+onSuccess: (_result, args) => {
+setNotice(`「${args.store}」のセールを戻しました。`);
+},
+onError: (error, _args, context) => {
+if (context?.prevEdition) {
+queryClient.setQueryData(["edition"], context.prevEdition);
 }
 setNotice(error instanceof Error ? error.message : "戻せませんでした。");
 },
@@ -800,13 +904,6 @@ pinnedStores: args.pinned
 setOpenItem(null);
 return { prevEdition, prevMap };
 },
-onSuccess: (_result, args) => {
-setNotice(
-args.pinned
-? `「${args.store}」をピン留めしました。一覧の先頭に固定されます。`
-: `「${args.store}」のピン留めを外しました。`,
-);
-},
 onError: (error, _args, context) => {
 if (context?.prevEdition) {
 queryClient.setQueryData(["edition"], context.prevEdition);
@@ -851,10 +948,10 @@ return () => window.removeEventListener("scroll", onScroll);
 }, [openItem]);
 
 useEffect(() => {
-if (!undoStore) return;
-const timer = setTimeout(() => setUndoStore(null), 12000);
+if (!undo) return;
+const timer = setTimeout(() => setUndo(null), 12000);
 return () => clearTimeout(timer);
-}, [undoStore]);
+}, [undo]);
 
 const pinnedKeys = useMemo(
 () =>
@@ -987,7 +1084,7 @@ className="-mr-1 flex h-[44px] w-[44px] shrink-0 items-center justify-center rou
 </div>
 </header>
 <div
-className={`relative mx-auto w-full max-w-3xl px-4 ${undoStore ? "pb-32" : "pb-10"}`}
+className={`relative mx-auto w-full max-w-3xl px-4 ${undo ? "pb-32" : "pb-10"}`}
 >
 {notice && (
 <p role="status" className="mt-3 text-sm leading-[1.5]">
@@ -1098,7 +1195,13 @@ open={openItem?.id === item.id ? openItem.side : null}
 onOpenChange={(side) =>
 setOpenItem(side ? { id: item.id, side } : null)
 }
-onExclude={(store) => excludeStore.mutate(store)}
+onHideSale={() =>
+hideSale.mutate({
+store: item.store,
+title: item.title,
+detail: item.detail,
+})
+}
 pinnedToTop={isPinnedItem(item)}
 onTogglePin={() =>
 setPinned.mutate({
@@ -1124,17 +1227,63 @@ setFailedImages((prev) => new Set(prev).add(item.id))
 )}
 </main>
 
-{/* Footer, shown only under the セール and 地図 tabs (not イベント /
-新店): the stores removed with リストから外す, same contents as
-設定の「リストから外したお店」, each restorable from here. */}
-{data && (showMap || category === "sale") && (
+{/* Footer under the セール tab: the sales hidden with
+このセールを非表示, each restorable from here. The store itself
+stays on the watch list. */}
+{data && !showMap && category === "sale" && (
+<footer aria-label="非表示にしたセール" className="mt-8">
+<h2 className="text-base font-bold leading-[1.5]">
+非表示にしたセール（{data.hiddenSales.length}件）
+</h2>
+{data.hiddenSales.length === 0 ? (
+<p className="mt-1 text-base leading-[1.7] text-[var(--dim)]">
+非表示にしたセールはありません。セールを左にフリックして「このセールを非表示」を押すと、ここに入ります。お店は監視リストに残ります。
+</p>
+) : (
+<ul className="mt-1 divide-y divide-[var(--border)] border-y border-[var(--border)]">
+{data.hiddenSales.map((row) => (
+<li
+key={`${row.store}\u0000${row.title}`}
+className="flex min-h-11 items-center gap-2 px-1 py-1"
+>
+<span className="min-w-0 flex-1">
+<span className="block break-words text-base font-bold leading-[1.5]">
+{row.store}
+</span>
+{(row.title || row.detail) && (
+<span className="block break-words text-sm leading-[1.5] text-[var(--dim)]">
+{row.title || row.detail}
+</span>
+)}
+</span>
+<Button
+variant="outline"
+size="sm"
+aria-label={`${row.store}のセール${row.title ? `「${row.title}」` : ""}を戻す`}
+onClick={() =>
+restoreHiddenSale.mutate({ store: row.store, title: row.title })
+}
+>
+戻す
+</Button>
+</li>
+))}
+</ul>
+)}
+</footer>
+)}
+
+{/* Footer under the 地図 tab: the stores removed with
+リストから外す, same contents as 設定の「リストから外したお店」,
+each restorable from here. イベント / 新店 have no footer. */}
+{data && showMap && (
 <footer aria-label="リストから外したお店" className="mt-8">
 <h2 className="text-base font-bold leading-[1.5]">
 リストから外したお店（{data.excludedStores.length}件）
 </h2>
 {data.excludedStores.length === 0 ? (
 <p className="mt-1 text-base leading-[1.7] text-[var(--dim)]">
-リストから外したお店はありません。項目を左にフリックして「リストから外す」を押すと、ここに入ります。「地図」タブの一覧でも同じフリックで外せます。
+リストから外したお店はありません。「地図」タブの一覧で「リストから外す」ボタンを押すと、ここに入ります。
 </p>
 ) : (
 <ul className="mt-1 divide-y divide-[var(--border)] border-y border-[var(--border)]">
@@ -1162,18 +1311,24 @@ onClick={() => restoreStore.mutate(store)}
 )}
 </div>
 
-{undoStore && (
+{undo && (
 <div
 role="status"
 className="fixed inset-x-4 bottom-safe-offset-4 z-50 mx-auto flex max-w-lg items-center gap-2 rounded-xl border border-[var(--border)] bg-[var(--surface)] p-3 shadow-xl"
 >
 <p className="min-w-0 flex-1 break-words text-base font-bold leading-[1.5]">
-「{undoStore}」をリストから外しました
+{undo.kind === "exclude"
+? `「${undo.store}」をリストから外しました`
+: `「${undo.store}」のセールを非表示にしました`}
 </p>
 <Button
 size="sm"
-disabled={restoreStore.isPending}
-onClick={() => restoreStore.mutate(undoStore)}
+disabled={restoreStore.isPending || restoreHiddenSale.isPending}
+onClick={() =>
+undo.kind === "exclude"
+? restoreStore.mutate(undo.store)
+: restoreHiddenSale.mutate({ store: undo.store, title: undo.title })
+}
 >
 取り消し
 </Button>
@@ -1181,7 +1336,7 @@ onClick={() => restoreStore.mutate(undoStore)}
 variant="ghost"
 size="icon"
 aria-label="閉じる"
-onClick={() => setUndoStore(null)}
+onClick={() => setUndo(null)}
 >
 <X aria-hidden />
 </Button>
@@ -1229,24 +1384,36 @@ completeTutorial.mutate({ place: "磐田駅", radiusKm: 5 });
 }
 
 const SWIPE_BUTTON_WIDTH = 112;
+// Extra finger travel past the button width that turns a flick into
+// direct execution (second stage). A fast flick can also execute by
+// projected travel, a little beyond this.
+const SWIPE_EXECUTE_EXTRA = 90;
 
-type RevealSide = "exclude" | "pin";
+type RevealSide = "left" | "pin";
 
-// Shared swipe-to-reveal row: flicking left (or ArrowLeft) reveals the
-// pale-red リストから外す button on the right; flicking right (or
-// ArrowRight) reveals the pale-blue ピン留め button on the left.
-// A pinned row is marked by a blue band on the card's left edge
-// plus a pin icon by the store name, not a badge. Used by
-// the deal cards and by the map tab's watch-list rows so every tab
-// looks and behaves the same. イベント / 新店 cards pass
-// canExclude={false}: they can be pinned but never removed.
+// Shared two-stage swipe row: a small flick (or ArrowLeft/ArrowRight)
+// reveals the action button to tap; a large flick executes the action
+// directly on release. Flicking left is the left action when the row
+// has one (only セール cards: このセールを非表示）; flicking right is
+// ピン留め on every tab. Hiding a sale leaves an undo bar;
+// pinning shows no notification (the same swipe unpins).
+// Button colors sit
+// midway between pale and strong, with dark readable text. A pinned
+// row is marked by a blue band on the card's left edge plus a pin icon
+// by the store name, not a badge. イベント / 新店 cards and the map
+// tab's watch-list rows have no left action: they can be pinned but
+// never hidden or removed by flicking (the map rows carry an
+// always-visible リストから外す button instead).
 function SwipeReveal({
 rowId,
 store,
 open,
 onOpenChange,
-canExclude = true,
-onExclude,
+canLeftAction = false,
+leftLabel,
+leftAriaLabel,
+leftWidth = SWIPE_BUTTON_WIDTH,
+onLeftAction,
 pinnedToTop,
 onTogglePin,
 mainControlRef,
@@ -1256,22 +1423,29 @@ rowId: string | number;
 store: string;
 open: RevealSide | null;
 onOpenChange: (open: RevealSide | null) => void;
-canExclude?: boolean;
-onExclude: (store: string) => void;
+canLeftAction?: boolean;
+leftLabel?: string;
+leftAriaLabel?: string;
+leftWidth?: number;
+onLeftAction?: () => void;
 pinnedToTop: boolean;
 onTogglePin: () => void;
 mainControlRef: RefObject<HTMLElement | null>;
 children: ReactNode;
 }) {
 const targetOffset = (side: RevealSide | null) =>
-side === "exclude" ? SWIPE_BUTTON_WIDTH : side === "pin" ? -SWIPE_BUTTON_WIDTH : 0;
+side === "left" ? leftWidth : side === "pin" ? -SWIPE_BUTTON_WIDTH : 0;
 const contentRef = useRef<HTMLDivElement>(null);
 const buttonRef = useRef<HTMLButtonElement>(null);
-// Current reveal amount in px (0 = closed, +SWIPE_BUTTON_WIDTH =
-// リストから外す open, -SWIPE_BUTTON_WIDTH = ピン留め open). Kept in
+// Current reveal amount in px (0 = closed, +leftWidth = left action
+// open, -SWIPE_BUTTON_WIDTH = ピン留め open). Kept in
 // a ref and written straight to the DOM so the card tracks the
 // finger 1:1 with no React re-render in between.
 const offsetRef = useRef(targetOffset(open));
+// Unresisted drag position, for the large-flick execute threshold:
+// past the button width the card itself only follows with resistance,
+// so the finger's real travel is tracked separately.
+const rawRef = useRef(targetOffset(open));
 const openRef = useRef(open);
 openRef.current = open;
 const frameRef = useRef<number | null>(null);
@@ -1299,10 +1473,11 @@ const selfChange = useRef(false);
 
 const render = (offset: number) => {
 offsetRef.current = offset;
+if (offset === 0) rawRef.current = 0;
 // A few px of spring overshoot past closed must not flash the
 // other side's button, so the side only switches beyond 4px.
 const side: RevealSide | null =
-offset > 4 ? "exclude" : offset < -4 ? "pin" : null;
+offset > 4 ? "left" : offset < -4 ? "pin" : null;
 if (side && side !== revealedRef.current) {
 revealedRef.current = side;
 setRevealedSide(side);
@@ -1316,15 +1491,27 @@ content.style.transform = `translate3d(${-offset}px, 0, 0)`;
 }
 const button = buttonRef.current;
 if (button) {
-// Fixed-width button revealed by clipping, so its text never stretches.
+// Revealed by clipping at its fixed width, so its text never
+// stretches. Dragged past that width (large flick), the button
+// expands to fill the revealed space and deepens in color once the
+// finger reaches the execute range, so releasing there visibly
+// means "execute now" rather than "show the button".
 if (revealedRef.current === "pin") {
 const hidden = Math.max(0, SWIPE_BUTTON_WIDTH + offset);
+button.style.width = `${Math.max(SWIPE_BUTTON_WIDTH, -offset)}px`;
 button.style.clipPath = `inset(0 ${hidden}px 0 0)`;
 button.style.visibility = offset < 0 ? "visible" : "hidden";
+const executing = rawRef.current <= -(SWIPE_BUTTON_WIDTH + SWIPE_EXECUTE_EXTRA);
+button.style.backgroundColor = executing ? "#7aa2f0" : "";
+button.style.color = executing ? "#0b2566" : "";
 } else {
-const hidden = Math.max(0, SWIPE_BUTTON_WIDTH - offset);
+const hidden = Math.max(0, leftWidth - offset);
+button.style.width = `${Math.max(leftWidth, offset)}px`;
 button.style.clipPath = `inset(0 0 0 ${hidden}px)`;
 button.style.visibility = offset > 0 ? "visible" : "hidden";
+const executing = rawRef.current >= leftWidth + SWIPE_EXECUTE_EXTRA;
+button.style.backgroundColor = executing ? "#e5736b" : "";
+button.style.color = executing ? "#5f0f08" : "";
 }
 }
 };
@@ -1417,9 +1604,34 @@ const velocity = releaseVelocity(current.samples);
 // Project where the flick is heading; a light flick opens, a slow
 // drag back closes, regardless of the exact release position.
 const projected = offsetRef.current + velocity * 0.16;
+// Second stage: a large flick executes directly instead of leaving
+// the button open. Judged by the finger's real travel (rawRef) or by
+// a fast flick's projected travel. Only from closed or from the same
+// side open, so a big flick that closes one side never fires the
+// other side's action. The undo bar covers mistaken hides.
+const executeLeft =
+canLeftAction &&
+current.startOffset >= 0 &&
+(rawRef.current >= leftWidth + SWIPE_EXECUTE_EXTRA ||
+projected >= leftWidth + SWIPE_EXECUTE_EXTRA + 40);
+const executePin =
+current.startOffset <= 0 &&
+(rawRef.current <= -(SWIPE_BUTTON_WIDTH + SWIPE_EXECUTE_EXTRA) ||
+projected <= -(SWIPE_BUTTON_WIDTH + SWIPE_EXECUTE_EXTRA + 40));
+if (executeLeft || executePin) {
+selfChange.current = true;
+onOpenChange(null);
+springTo(0, 0);
+if (executeLeft) {
+onLeftAction?.();
+} else {
+onTogglePin();
+}
+return;
+}
 const nextOpen: RevealSide | null =
-canExclude && projected > SWIPE_BUTTON_WIDTH / 2
-? "exclude"
+canLeftAction && projected > leftWidth / 2
+? "left"
 : projected < -SWIPE_BUTTON_WIDTH / 2
 ? "pin"
 : null;
@@ -1432,14 +1644,14 @@ springTo(targetOffset(nextOpen), velocity);
 
 return (
 <li data-swipe-row={rowId} className="relative overflow-hidden">
-{revealedSide === "exclude" && canExclude && (
+{revealedSide === "left" && canLeftAction && (
 <button
 ref={buttonRef}
 type="button"
-aria-label={`リストから外す：${store}`}
-onClick={() => onExclude(store)}
+aria-label={leftAriaLabel ?? leftLabel}
+onClick={() => onLeftAction?.()}
 onFocus={() => {
-if (openRef.current !== "exclude") onOpenChange("exclude");
+if (openRef.current !== "left") onOpenChange("left");
 }}
 onKeyDown={(event) => {
 if (event.key === "Escape" || event.key === "ArrowRight") {
@@ -1448,10 +1660,10 @@ onOpenChange(null);
 mainControlRef.current?.focus();
 }
 }}
-className="absolute inset-y-0 right-0 flex items-center justify-center bg-[#fdecea] px-2 text-base font-bold leading-[1.5] text-[#9e2b25]"
-style={{ width: SWIPE_BUTTON_WIDTH, clipPath: `inset(0 0 0 ${SWIPE_BUTTON_WIDTH}px)` }}
+className="absolute inset-y-0 right-0 flex items-center justify-center bg-[#f6c1bb] px-2 text-center text-base font-bold leading-[1.5] text-[#7a1710]"
+style={{ width: leftWidth, clipPath: `inset(0 0 0 ${leftWidth}px)` }}
 >
-リストから外す
+{leftLabel}
 </button>
 )}
 {revealedSide === "pin" && (
@@ -1476,7 +1688,7 @@ onOpenChange(null);
 mainControlRef.current?.focus();
 }
 }}
-className="absolute inset-y-0 left-0 flex items-center justify-center gap-1 bg-[#e8f1fe] px-2 text-base font-bold leading-[1.5] text-[#2f4a9e]"
+className="absolute inset-y-0 left-0 flex items-center justify-center gap-1 bg-[#bcd2fb] px-2 text-base font-bold leading-[1.5] text-[#173a8f]"
 style={{ width: SWIPE_BUTTON_WIDTH, clipPath: `inset(0 ${SWIPE_BUTTON_WIDTH}px 0 0)` }}
 >
 <Pin aria-hidden className="size-5 shrink-0" />
@@ -1491,13 +1703,13 @@ if (event.key === "ArrowLeft") {
 if (openRef.current === "pin") {
 event.preventDefault();
 onOpenChange(null);
-} else if (!openRef.current && canExclude) {
+} else if (!openRef.current && canLeftAction) {
 event.preventDefault();
 keyboardOpen.current = true;
-onOpenChange("exclude");
+onOpenChange("left");
 }
 } else if (event.key === "ArrowRight") {
-if (openRef.current === "exclude") {
+if (openRef.current === "left") {
 event.preventDefault();
 onOpenChange(null);
 } else if (!openRef.current) {
@@ -1520,6 +1732,7 @@ dead: false,
 moved: 0,
 samples: [{ t: performance.now(), offset: offsetRef.current }],
 };
+rawRef.current = offsetRef.current;
 }}
 onPointerMove={(event) => {
 const current = gesture.current;
@@ -1546,10 +1759,11 @@ current.moved = Math.max(current.moved, Math.abs(dx));
 // 1:1 with the finger inside the travel range; gentle resistance
 // beyond either end so it never feels stuck or jumps.
 const raw = current.startOffset - dx;
-// Travel range: -SWIPE_BUTTON_WIDTH (ピン留め) to
-// +SWIPE_BUTTON_WIDTH （リストから外す）, or only to 0 when this
-// row cannot be removed （イベント / 新店）.
-const maxOffset = canExclude ? SWIPE_BUTTON_WIDTH : 0;
+rawRef.current = raw;
+// Travel range: -SWIPE_BUTTON_WIDTH (ピン留め) to +leftWidth (left
+// action), or only to 0 when this row has no left action
+// （イベント / 新店 / 地図）.
+const maxOffset = canLeftAction ? leftWidth : 0;
 const resisted =
 raw > maxOffset
 ? maxOffset + (raw - maxOffset) * 0.32
@@ -1589,7 +1803,7 @@ function SwipeRow({
 item,
 open,
 onOpenChange,
-onExclude,
+onHideSale,
 pinnedToTop,
 onTogglePin,
 failed,
@@ -1598,7 +1812,7 @@ onFail,
 item: Item;
 open: RevealSide | null;
 onOpenChange: (open: RevealSide | null) => void;
-onExclude: (store: string) => void;
+onHideSale: () => void;
 pinnedToTop: boolean;
 onTogglePin: () => void;
 failed: boolean;
@@ -1649,11 +1863,13 @@ urgency === "today"
 ? "inline-block max-w-full break-words rounded-full border border-[#d9a400]/60 bg-[#ffec99] px-3 py-0.5 text-base font-black leading-[1.5] tabular-nums text-[#5c4300] [overflow-wrap:anywhere]"
 : "inline-block max-w-full break-words text-base font-bold leading-[1.5] tabular-nums [overflow-wrap:anywhere]";
 
-// リストから外す is only for セール items (and the map tab's list).
-// イベント and 新店 items cannot be removed: no left flick, no
-// button, no ArrowLeft reveal. ピン留め (right flick) works on
-// every tab.
-const canExclude = item.category === "sale";
+// このセールを非表示 (left flick) is only for セール items: it hides
+// that one sale and the store stays on the watch list. イベント and
+// 新店 items cannot be hidden or removed: no left flick, no button,
+// no ArrowLeft reveal. Removing a store from the list （リストから
+// 外す） is only on the map tab, as an always-visible button.
+// ピン留め (right flick) works on every tab.
+const canHide = item.category === "sale";
 
 const card = (
 <>
@@ -1740,8 +1956,8 @@ style={{ fontSize: fitPriceFontSize(deal.sub, 1, 0.85) }}
 </span>
 )}
 <span className="sr-only">
-{canExclude
-? "左矢印キーで「リストから外す」、右矢印キーで「ピン留め」ボタンを表示できます"
+{canHide
+? "左矢印キーで「このセールを非表示」、右矢印キーで「ピン留め」ボタンを表示できます"
 : "右矢印キーで「ピン留め」ボタンを表示できます"}
 </span>
 </span>
@@ -1790,8 +2006,11 @@ rowId={item.id}
 store={item.store}
 open={open}
 onOpenChange={onOpenChange}
-canExclude={canExclude}
-onExclude={onExclude}
+canLeftAction={canHide}
+leftLabel="このセールを非表示"
+leftAriaLabel={`このセールを非表示：${item.store}${item.title ? `「${item.title}」` : ""}`}
+leftWidth={144}
+onLeftAction={onHideSale}
 pinnedToTop={pinnedToTop}
 onTogglePin={onTogglePin}
 mainControlRef={linkRef}
@@ -1927,7 +2146,7 @@ onRadiusChange={setRadiusKm}
 </p>
 )}
 <p className="mt-3 text-base leading-[1.7]">
-項目を右にフリックすると「ピン留め」が出て、そのタブの一覧の先頭に固定できます。もう一度右フリックで外すと元の位置に戻ります。ピン留めは保存され、自動更新で一覧が入れ替わっても、同じお店・同じ内容の項目があれば先頭に残ります。「セール」と「地図」タブでは、左フリックの「リストから外す」でお店を消せます（「イベント」と「新店」では外せません）。外したお店は「セール」と「地図」タブの画面下の「リストから外したお店」か、設定の「リストから外したお店」から戻せます。セールは終了が近い順、「地図」タブのお店の一覧は選んだ場所から近い順に並びます。新店はオープン前は予告で表示し、オープン日から1ヶ月間表示します。監視しているお店（監視リスト）は「地図」タブで、場所を中心に半径の円とピンを表示します。
+項目を少し右にフリックすると「ピン留め」ボタンが出て、タップでそのタブの一覧の先頭に固定できます。大きく右にフリックすると、そのままピン留めされます。もう一度同じ操作で外すと元の位置に戻ります。ピン留めは保存され、自動更新で一覧が入れ替わっても、同じお店・同じ内容の項目があれば先頭に残ります。「セール」タブでは、少し左にフリックして「このセールを非表示」ボタンをタップするか、大きく左にフリックすると、そのセールだけを消せます。お店は監視リストに残り、非表示にしたセールは画面下の「非表示にしたセール」から戻せます。お店自体をリストから外すのは「地図」タブだけで、一覧の「リストから外す」ボタンで外せます。外したお店は「地図」タブの画面下の「リストから外したお店」か、設定の「リストから外したお店」から戻せます（「イベント」と「新店」では非表示もリストから外すこともできません）。セールは終了が近い順、「地図」タブのお店の一覧は、選んだ場所から近い順とジャンル別（ジャンルの中は近い順）を切り替えられます。新店はオープン前は予告で表示し、オープン日から1ヶ月間表示します。監視しているお店（監視リスト）は「地図」タブで、場所を中心に半径の円とピンを表示します。
 </p>
 <p className="mt-3 text-base leading-[1.7]">あとから設定で変えられます。</p>
 <div className="mt-5 flex flex-col gap-2">
@@ -2210,7 +2429,7 @@ onToggle={() => toggle("excluded")}
 >
 {excludedStores.length === 0 ? (
 <p className="text-base leading-[1.7]">
-リストから外したお店はありません。項目を左にフリックして「リストから外す」を押すと、ここに入ります。「地図」タブの一覧でも同じフリックで外せます。
+リストから外したお店はありません。「地図」タブの一覧で「リストから外す」ボタンを押すと、ここに入ります。
 </p>
 ) : (
 <ul className="flex flex-col">
@@ -2503,9 +2722,10 @@ className="flex aspect-[21/17] w-full min-w-0 items-center justify-center rounde
 
 // Watch-list row in the same shape as a deal card: logo on the left at
 // the same size, store / genre / address starting at the same left
-// edge, the 地図なし badge on the right where a deal card puts its
-// price or discount, no divider lines inside the card, and the same
-// flick operations (left: リストから外す, right: ピン留め).
+// edge, and the right area (where a deal card puts its price) holds
+// the 地図なし badge and the always-visible リストから外す button.
+// Removing a store from the list is this button, not a swipe action;
+// the only flick here is right for ピン留め, as on every tab.
 function CandidateRow({
 candidate,
 selected,
@@ -2533,21 +2753,24 @@ rowId={candidate.store}
 store={candidate.store}
 open={open}
 onOpenChange={onOpenChange}
-onExclude={onExclude}
 pinnedToTop={pinnedToTop}
 onTogglePin={onTogglePin}
 mainControlRef={buttonRef}
+>
+<div
+className={cn(
+CARD_GRID_CLASS,
+"w-full min-w-0 px-1 py-3",
+selected && "bg-[var(--accent-soft)]",
+)}
 >
 <button
 ref={buttonRef}
 type="button"
 aria-pressed={selected}
+aria-label={`お店を選ぶ：${candidate.store}`}
 onClick={onSelect}
-className={cn(
-CARD_GRID_CLASS,
-"w-full min-w-0 px-1 py-3 text-left",
-selected && "bg-[var(--accent-soft)]",
-)}
+className="col-span-2 grid min-w-0 grid-cols-[20fr_48fr] items-start gap-x-[4.4%] text-left"
 >
 <CandidateThumbnail candidate={candidate} />
 <span className="min-w-0">
@@ -2570,16 +2793,29 @@ selected && "bg-[var(--accent-soft)]",
 {candidate.address}
 </span>
 )}
-</span>
-{/* Same fixed-proportion right area as a deal card's price area,
-always reserved so the information area keeps its width. */}
-<span className="min-w-0 pt-0.5 text-right">
-{!hasCoords && <Badge>地図なし</Badge>}
 <span className="sr-only">
-左矢印キーで「リストから外す」、右矢印キーで「ピン留め」ボタンを表示できます
+右矢印キーで「ピン留め」ボタンを表示できます
 </span>
 </span>
 </button>
+{/* Same fixed-proportion right area as a deal card's price area,
+always reserved so the information area keeps its width. */}
+<span className="flex min-w-0 flex-col items-stretch gap-2 pt-0.5">
+{!hasCoords && (
+<span className="text-right">
+<Badge>地図なし</Badge>
+</span>
+)}
+<button
+type="button"
+aria-label={`リストから外す：${candidate.store}`}
+onClick={() => onExclude(candidate.store)}
+className="min-h-11 w-full min-w-0 break-words rounded-[var(--radius)] border border-[var(--danger)] bg-[var(--surface)] px-1 py-1 text-center text-sm font-bold leading-[1.4] text-[var(--danger)]"
+>
+リストから外す
+</button>
+</span>
+</div>
 </SwipeReveal>
 );
 }
@@ -2600,6 +2836,9 @@ queryKey: ["candidate-map"],
 queryFn: () => api.getCandidateMap({}),
 });
 const [genre, setGenre] = useState<string>("all");
+// List order: nearest first overall, or grouped by genre (nearest
+// first inside each genre).
+const [listOrder, setListOrder] = useState<"near" | "genre">("near");
 const [selectedStore, setSelectedStore] = useState<string | null>(null);
 const [openCandidate, setOpenCandidate] = useState<{
 store: string;
@@ -2644,7 +2883,7 @@ onFallbackMissing();
 }, [data, onFallbackMissing]);
 
 // Same as the deal list: tapping elsewhere or scrolling closes the
-// revealed button （リストから外す / ピン留め）.
+// revealed ピン留め button.
 useEffect(() => {
 if (openCandidate === null) return;
 const onPointerDown = (event: PointerEvent) => {
@@ -2674,17 +2913,11 @@ const pinnedStores = useMemo(
 () => new Set(data?.pinnedStores ?? []),
 [data],
 );
-const filtered = useMemo(() => {
-const matched =
-genre === "all"
-? candidates
-: candidates.filter((candidate) => candidate.genre === genre);
-// Nearest first from the center place (distance itself is not
-// shown); stores without coordinates go last, keeping their
-// original order. Pinned stores stay fixed at the top.
+// Squared distance from the center place (the distance itself is not
+// shown); stores without coordinates sort last.
+const distance2 = (candidate: Candidate): number => {
 const centerLat = data?.centerLat ?? null;
 const centerLng = data?.centerLng ?? null;
-const distance2 = (candidate: Candidate): number => {
 if (
 centerLat === null ||
 centerLng === null ||
@@ -2698,6 +2931,13 @@ const dx =
 const dy = candidate.lat - centerLat;
 return dx * dx + dy * dy;
 };
+const filtered = useMemo(() => {
+const matched =
+genre === "all"
+? candidates
+: candidates.filter((candidate) => candidate.genre === genre);
+// Nearest first; pinned stores stay fixed at the top.
+// eslint-disable-next-line react-hooks/exhaustive-deps
 const byDistance = [...matched].sort((a, b) => {
 const da = distance2(a);
 const db = distance2(b);
@@ -2708,6 +2948,35 @@ return [
 ...byDistance.filter((candidate) => !pinnedStores.has(candidate.store)),
 ];
 }, [candidates, genre, data, pinnedStores]);
+// ジャンル別: grouped by genre, nearest first inside each genre
+// (pinned stores at the top of their genre). Groups themselves are
+// ordered by their nearest store.
+const genreGroups = useMemo(() => {
+const byGenre = new Map<string, Candidate[]>();
+for (const candidate of filtered) {
+const members = byGenre.get(candidate.genre);
+if (members) {
+members.push(candidate);
+} else {
+byGenre.set(candidate.genre, [candidate]);
+}
+}
+return [...byGenre.entries()]
+.map(([name, members]) => ({
+name,
+members: [...members].sort((a, b) => {
+const pinA = pinnedStores.has(a.store) ? 0 : 1;
+const pinB = pinnedStores.has(b.store) ? 0 : 1;
+if (pinA !== pinB) return pinA - pinB;
+const da = distance2(a);
+const db = distance2(b);
+return da === db ? 0 : da - db;
+}),
+nearest: Math.min(...members.map((member) => distance2(member))),
+}))
+.sort((a, b) => (a.nearest === b.nearest ? 0 : a.nearest - b.nearest));
+// eslint-disable-next-line react-hooks/exhaustive-deps
+}, [filtered, pinnedStores, data]);
 const pinned = useMemo(
 () =>
 filtered.filter(
@@ -2842,23 +3111,43 @@ return (
 );
 }
 
-const totalPinned = candidates.filter(
-(candidate) => candidate.lat !== null && candidate.lng !== null,
-).length;
 const conditionChanged =
 data.candidatePlace !== null && data.candidatePlace !== data.place;
+
+const renderCandidateRow = (candidate: Candidate) => {
+const isSelected = candidate.store === selectedStore;
+const pinnedToTop = pinnedStores.has(candidate.store);
+return (
+<CandidateRow
+key={candidate.store}
+candidate={candidate}
+selected={isSelected}
+open={
+openCandidate?.store === candidate.store ? openCandidate.side : null
+}
+onOpenChange={(side) =>
+setOpenCandidate(side ? { store: candidate.store, side } : null)
+}
+onSelect={() => setSelectedStore(isSelected ? null : candidate.store)}
+onExclude={(store) => {
+setOpenCandidate(null);
+if (selectedStore === store) setSelectedStore(null);
+onExclude(store);
+}}
+pinnedToTop={pinnedToTop}
+onTogglePin={() => {
+setOpenCandidate(null);
+onTogglePin(candidate.store, !pinnedToTop);
+}}
+/>
+);
+};
 
 return (
 <section aria-label="監視リストの地図" className="mt-3">
 <p className="text-base font-bold leading-[1.5]">
 {data.candidatePlace ?? data.place}から半径{radiusKm}kmの監視リスト
 {candidates.length}件
-</p>
-<p className="mt-0.5 text-sm leading-[1.5] text-[var(--dim)]">
-{totalPinned}件をピンで表示しています。
-{candidates.length - totalPinned > 0
-? `${candidates.length - totalPinned}件は座標が確認できていないため、地図に出ていません（一覧に「地図なし」と表示）。`
-: "座標が確認できていないお店はありません。"}
 </p>
 {conditionChanged && (
 <p
@@ -2892,33 +3181,6 @@ className="min-h-11 min-w-0 flex-1 rounded-[var(--radius)] border border-[var(--
 ))}
 </select>
 </div>
-
-{data.searchLog.length > 0 ? (
-<details className="mt-1">
-<summary className="flex min-h-11 cursor-pointer items-center text-base font-bold leading-[1.5]">
-洗い出しの検索ワード（{data.searchLog.length}件）
-</summary>
-<ul className="divide-y divide-[var(--border)] border-y border-[var(--border)]">
-{data.searchLog.map((entry) => (
-<li
-key={entry.keyword}
-className="flex min-h-11 items-center gap-2 px-1 py-1"
->
-<span className="min-w-0 flex-1 break-words text-base leading-[1.5]">
-{entry.keyword}
-</span>
-<span className="shrink-0 text-sm leading-[1.5] text-[var(--dim)]">
-{entry.checkedCount}件確認
-</span>
-</li>
-))}
-</ul>
-</details>
-) : (
-<p className="mt-2 text-sm leading-[1.5] text-[var(--dim)]">
-洗い出しの検索ワードはまだ記録されていません。次回の洗い出しで記録されます。
-</p>
-)}
 
 {centerLat === null || centerLng === null ? (
 <p className="mt-3 text-base leading-[1.7]">
@@ -2995,13 +3257,6 @@ onUnavailable={() => setMapUnavailable(true)}
 className="h-[26rem] w-full"
 />
 </div>
-)}
-{centerLat !== null && centerLng !== null && !mapUnavailable && (
-<p className="mt-1 text-sm leading-[1.5] text-[var(--dim)]">
-赤い点が中心の{data.candidatePlace ?? data.place}
-です。数字の丸は、同じ場所にあるお店のまとまりです。タップすると
-分かれて表示されます。店名は、地図を拡大すると表示されます。
-</p>
 )}
 {expandedGroup && !mapUnavailable && (
 <div className="mt-3 rounded-[var(--radius)] bg-[var(--surface-alt)] px-3 py-2">
@@ -3120,46 +3375,62 @@ className="mt-1 inline-flex min-h-11 items-center pl-[calc(23%+0.25rem)] text-ba
 </div>
 )}
 
-{data.centerLat !== null && data.centerLng !== null && (
-<p className="mt-3 text-sm leading-[1.5] text-[var(--dim)]">
-お店の一覧は、{data.candidatePlace ?? data.place}
-から近い順です。ピン留めしたお店は先頭に固定されます。
-</p>
+<div className="mt-4 flex flex-wrap items-center justify-between gap-x-3 gap-y-2">
+<h3 className="text-base font-bold leading-[1.5]">
+お店の一覧
+{listOrder === "genre"
+? "（ジャンル別）"
+: data.centerLat !== null && data.centerLng !== null
+? "（近い順）"
+: ""}
+</h3>
+<div
+role="group"
+aria-label="お店の一覧の並び順"
+className="flex overflow-hidden rounded-[var(--radius)] border border-[var(--border-strong)]"
+>
+{(
+[
+{ value: "near", label: "近い順" },
+{ value: "genre", label: "ジャンル別" },
+] as const
+).map((option) => (
+<button
+key={option.value}
+type="button"
+aria-pressed={listOrder === option.value}
+onClick={() => {
+setListOrder(option.value);
+setOpenCandidate(null);
+}}
+className={cn(
+"min-h-11 px-3 text-sm font-bold leading-[1.5]",
+listOrder === option.value
+? "bg-[var(--accent)] text-[var(--on-accent)]"
+: "bg-[var(--surface)] text-[var(--text)]",
 )}
-<ul className="mt-2 divide-y divide-[var(--border)] border-y border-[var(--border)]">
-{filtered.map((candidate) => {
-const isSelected = candidate.store === selectedStore;
-const pinnedToTop = pinnedStores.has(candidate.store);
-return (
-<CandidateRow
-key={candidate.store}
-candidate={candidate}
-selected={isSelected}
-open={
-openCandidate?.store === candidate.store
-? openCandidate.side
-: null
-}
-onOpenChange={(side) =>
-setOpenCandidate(side ? { store: candidate.store, side } : null)
-}
-onSelect={() =>
-setSelectedStore(isSelected ? null : candidate.store)
-}
-onExclude={(store) => {
-setOpenCandidate(null);
-if (selectedStore === store) setSelectedStore(null);
-onExclude(store);
-}}
-pinnedToTop={pinnedToTop}
-onTogglePin={() => {
-setOpenCandidate(null);
-onTogglePin(candidate.store, !pinnedToTop);
-}}
-/>
-);
-})}
+>
+{option.label}
+</button>
+))}
+</div>
+</div>
+{listOrder === "genre" ? (
+genreGroups.map((group) => (
+<section key={group.name} aria-label={group.name} className="mt-3">
+<h4 className="text-base font-bold leading-[1.5]">
+{group.name}（{group.members.length}件）
+</h4>
+<ul className="mt-1 divide-y divide-[var(--border)] border-y border-[var(--border)]">
+{group.members.map(renderCandidateRow)}
 </ul>
+</section>
+))
+) : (
+<ul className="mt-2 divide-y divide-[var(--border)] border-y border-[var(--border)]">
+{filtered.map(renderCandidateRow)}
+</ul>
+)}
 {unpinned.length > 0 && (
 <p className="mt-2 text-sm leading-[1.5] text-[var(--dim)]">
 「地図なし」は座標が確認できていないお店です（{unpinned.length}件）。

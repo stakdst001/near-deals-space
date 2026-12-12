@@ -223,6 +223,42 @@ title: row.title,
 }));
 }
 
+const hiddenSaleSchema = z.object({
+store: z.string(),
+title: z.string(),
+detail: z.string(),
+});
+
+/**
+ * Sale items hidden with このセールを非表示, keyed by store + title.
+ * Only that sale is hidden; the store stays on the watch list and its
+ * other sales still show. The item itself stays in the edition, so
+ * restoring from the sale tab's footer brings it back at once, and the
+ * same sale stays hidden across the morning refresh.
+ */
+async function loadHiddenSales(ctx: Ctx) {
+const db = ctx.db<typeof schema>();
+const rows = await db
+.select()
+.from(schema.hiddenSales)
+.orderBy(asc(schema.hiddenSales.id));
+return rows.map((row) => ({
+store: row.store,
+title: row.title,
+detail: row.detail,
+}));
+}
+
+function isHiddenSale(
+item: { category: string; store: string; title: string },
+hidden: Array<{ store: string; title: string }>,
+): boolean {
+return (
+item.category === "sale" &&
+hidden.some((row) => row.store === item.store && row.title === item.title)
+);
+}
+
 /**
  * An item is excluded when its store matches a store removed with
  * リストから外す exactly, or
@@ -388,7 +424,10 @@ const allItems = await db
 .where(eq(schema.dealItems.editionId, edition.id))
 .orderBy(asc(schema.dealItems.sortOrder));
 const excluded = await loadExcludedStores(ctx);
-const items = allItems.filter((item) => !isExcludedStore(item.store, excluded));
+const hidden = await loadHiddenSales(ctx);
+const items = allItems.filter(
+(item) => !isExcludedStore(item.store, excluded) && !isHiddenSale(item, hidden),
+);
 const blobUrls = new Map<string, string>(
 await Promise.all(
 [...new Set(items.map((item) => item.imageBlobKey).filter((key): key is string => key !== null))].map(
@@ -939,12 +978,13 @@ return { added: fresh.length };
 export const Actions = {
 getEdition: defineAction({
 description:
-"Returns the saved place/radius settings, the latest daily deals edition gathered for its stated condition, the stores removed with リストから外す, the items pinned to the top of their tab （ピン留め, keyed by category + store + title), and the refresh status.",
+"Returns the saved place/radius settings, the latest daily deals edition gathered for its stated condition, the stores removed with リストから外す (map tab), the sale items hidden with このセールを非表示 (keyed by store + title; the store stays on the watch list), the items pinned to the top of their tab （ピン留め, keyed by category + store + title), and the refresh status.",
 request: z.object({}),
 response: z.object({
 settings: settingsSchema,
 edition: editionSchema.nullable(),
 excludedStores: z.array(z.string()),
+hiddenSales: z.array(hiddenSaleSchema),
 pinnedItems: z.array(pinnedItemSchema),
 status: refreshStatusSchema,
 }),
@@ -953,6 +993,7 @@ return {
 settings: await loadSettings(ctx),
 edition: await loadEdition(ctx),
 excludedStores: await loadExcludedStores(ctx),
+hiddenSales: await loadHiddenSales(ctx),
 pinnedItems: await loadPinnedItems(ctx),
 status: await refreshStatus(ctx, REFRESH_KEY),
 };
@@ -1243,7 +1284,7 @@ return { status};
 
 excludeStore: defineAction({
 description:
-"Removes a store from the list （リストから外す）: its items disappear from the list, the map, and the watch list, and future refreshes exclude it. Pass the store name exactly as shown on the item (branch name included when present).",
+"Removes a store from the list （リストから外す, offered only on the map tab): its items disappear from the list, the map, and the watch list, and future refreshes exclude it. Pass the store name exactly as shown on the item (branch name included when present). To hide a single sale without removing the store, use hideSale instead.",
 request: z.object({ store: z.string().trim().min(1).max(200) }),
 response: z.object({ store: z.string(), excludedStores: z.array(z.string()) }),
 async handler(ctx, args) {
@@ -1275,6 +1316,52 @@ await db
 await clearMapFallback(ctx);
 ctx.invalidateQueries();
 return { store: args.store, excludedStores: await loadExcludedStores(ctx) };
+},
+}),
+
+hideSale: defineAction({
+description:
+"Hides one sale item （このセールを非表示, left flick on the セール tab), keyed by store + title so the same sale stays hidden across the morning refresh. Only that sale is hidden: the store stays on the watch list and its other sales still show. Pass the store, title, and detail exactly as shown on the item. Restore it with restoreHiddenSale.",
+request: z.object({
+store: z.string().trim().min(1).max(200),
+title: z.string().max(500),
+detail: z.string().max(1000),
+}),
+response: z.object({ hiddenSales: z.array(hiddenSaleSchema) }),
+async handler(ctx, args) {
+const db = ctx.db<typeof schema>();
+await db
+.insert(schema.hiddenSales)
+.values({ store: args.store, title: args.title, detail: args.detail })
+.onConflictDoUpdate({
+target: [schema.hiddenSales.store, schema.hiddenSales.title],
+set: { detail: args.detail },
+});
+ctx.invalidateQueries();
+return { hiddenSales: await loadHiddenSales(ctx) };
+},
+}),
+
+restoreHiddenSale: defineAction({
+description:
+"Restores a sale item hidden with このセールを非表示 so it shows again in the セール tab.",
+request: z.object({
+store: z.string().trim().min(1).max(200),
+title: z.string().max(500),
+}),
+response: z.object({ hiddenSales: z.array(hiddenSaleSchema) }),
+async handler(ctx, args) {
+const db = ctx.db<typeof schema>();
+await db
+.delete(schema.hiddenSales)
+.where(
+and(
+eq(schema.hiddenSales.store, args.store),
+eq(schema.hiddenSales.title, args.title),
+),
+);
+ctx.invalidateQueries();
+return { hiddenSales: await loadHiddenSales(ctx) };
 },
 }),
 
