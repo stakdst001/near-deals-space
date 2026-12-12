@@ -69,3 +69,33 @@ export const excludedStores = sqliteTable("excluded_stores", {
     .notNull()
     .$defaultFn(() => new Date()),
 });
+
+/** Single row (id = 1): condition and date of the last full candidate enumeration. */
+export const candidateMeta = sqliteTable("candidate_meta", {
+  id: integer("id").primaryKey(),
+  place: text("place").notNull(),
+  radiusKm: integer("radius_km").notNull(),
+  /** Date (Asia/Tokyo, YYYY-MM-DD) of the last full genre-by-genre enumeration. Daily diff updates keep this date. */
+  enumeratedDateIso: text("enumerated_date_iso").notNull(),
+  updatedAt: integer("updated_at", { mode: "timestamp_ms" })
+    .notNull()
+    .$defaultFn(() => new Date()),
+});
+
+/**
+ * Saved candidate stores/facilities for the current place+radius,
+ * built by genre-by-genre enumeration and reused every morning.
+ * Rebuilt when the condition changes or about weekly; daily runs
+ * only apply new/closed/relocated diffs.
+ */
+export const candidateStores = sqliteTable("candidate_stores", {
+  id: integer("id").primaryKey({ autoIncrement: true }),
+  /** Store/facility name, branch name included when known. */
+  store: text("store").notNull(),
+  /** Genre used in the enumeration, e.g. スーパー / 飲食 / ガソリンスタンド. */
+  genre: text("genre").notNull(),
+  address: text("address"),
+  /** Official store page or listing URL, when known. */
+  url: text("url"),
+  sortOrder: integer("sort_order").notNull(),
+});
