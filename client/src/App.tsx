@@ -206,6 +206,13 @@ end: number;
 function normalizeDeal(raw: string): string {
 const compact = raw.replace(/\s+/g, "");
 if (compact.includes("半額祭")) return "半額";
+// Long buy-one-get-one wording would shrink to unreadable size in the
+// right area; show the short form instead (1個買うと1個もらえる ->
+// もう1個無料). The full wording stays in the stored title/detail.
+const buyGet = /^(\d+)個買うと(\d+)個もらえる$/.exec(compact);
+if (buyGet) return `もう${buyGet[2]}個無料`;
+const boxFree = /^(\d+)箱(?:購入で|で)(\d+)箱無料$/.exec(compact);
+if (boxFree) return `もう${boxFree[2]}箱無料`;
 return compact;
 }
 
@@ -431,32 +438,39 @@ description: cleanLeftover(restDescription),
 // changes width with the length of the price, and the rows do not look
 // zigzag. The price area is always reserved, even when empty.
 const CARD_GRID_CLASS =
-"grid grid-cols-[20%_48%_26%] items-start gap-x-[3%]";
+"grid grid-cols-[20fr_48fr_26fr] items-start gap-x-[3%]";
 
 // Font size that fits `text` on one line inside the price area: capped
 // in rem, and shrunk in container-query units (cqw = 1% of the price
 // area's width) when the text is long. Widths are estimated in em:
 // full-width characters count 1, digits 0.56, capitals 0.72, % 0.9.
-function fitPriceFontSize(text: string, maxRem: number): string {
+function fitPriceFontSize(
+text: string,
+maxRem: number,
+minRem: number,
+): string {
 let units = 0;
 for (const char of text) {
-if (char === " ") units += 0.3;
-else if (char === "%" || char === "％") units += 0.9;
-else if (/[0-9]/.test(char)) units += 0.56;
-else if (/[A-Z]/.test(char)) units += 0.72;
-else if (char === "," || char === "." || char === "・") units += 0.3;
-else if (char.codePointAt(0)! > 0xff) units += 1;
-else units += 0.55;
+if (char === " ") units += 0.32;
+else if (char === "%" || char === "％") units += 0.98;
+else if (/[0-9]/.test(char)) units += 0.64;
+else if (/[A-Z]/.test(char)) units += 0.8;
+else if (char === "," || char === "." || char === "・") units += 0.34;
+else if (char.codePointAt(0)! > 0xff) units += 1.02;
+else units += 0.6;
 }
-const cqw = units > 0 ? 97 / units : 97;
-return `min(${maxRem}rem, ${cqw.toFixed(2)}cqw)`;
+const cqw = units > 0 ? 92 / units : 92;
+// Never shrink below a readable floor: text too long for one line at
+// that size wraps to a second line instead (no nowrap on the element).
+return `clamp(${minRem}rem, ${cqw.toFixed(2)}cqw, ${maxRem}rem)`;
 }
 
 export function App() {
 const queryClient = useQueryClient();
 const [ui, setUi] = useState<UiSettings>(loadUiSettings);
 const [drawerOpen, setDrawerOpen] = useState(false);
-const [drawerSection, setDrawerSection] = useState<string>("place");
+// Settings sections all start closed; none is open on first open.
+const [drawerSection, setDrawerSection] = useState<string>("");
 const [tutorialReopened, setTutorialReopened] = useState(false);
 const [category, setCategory] = useState<Category>("sale");
 const [showMap, setShowMap] = useState(false);
@@ -709,8 +723,8 @@ ui.background === "none"
 : (BACKGROUND_PRESETS.find((p) => p.id === ui.background)?.css ??
 `url("${ui.background}") center / cover no-repeat`);
 
-const openDrawer = (section: string) => {
-setDrawerSection(section);
+const openDrawer = () => {
+setDrawerSection("");
 setDrawerOpen(true);
 };
 
@@ -740,7 +754,7 @@ drop-shadow で黒い縁を付ける。模様は文字の邪魔にならない�
 </div>
 <div className="relative mx-auto w-full max-w-3xl px-4 pb-5 pt-3">
 <div className="flex items-center justify-between gap-2">
-<h1 className="flex min-w-0 flex-1 flex-nowrap items-center gap-x-2 pt-1">
+<h1 className="flex min-w-0 flex-1 flex-wrap items-center gap-x-2 gap-y-1 pt-1">
 <span className="whitespace-nowrap text-[clamp(1.35rem,5.5vw,2.1rem)] font-black leading-[1.25] tracking-tight">
 近所の
 <span className="text-[1.14em] text-[#e0311e] [text-shadow:2px_2px_0_#ffffff]">
@@ -757,23 +771,16 @@ drop-shadow で黒い縁を付ける。模様は文字の邪魔にならない�
 <button
 type="button"
 aria-label="設定を開く"
-onClick={() => openDrawer("place")}
+onClick={() => openDrawer()}
 className="-mr-1 flex h-[44px] w-[44px] shrink-0 items-center justify-center rounded-full border-2 border-[#1a1a1a] bg-white/60 text-[#1a1a1a] shadow-[2px_2px_0_#1a1a1a] hover:bg-white [&_svg]:size-6"
 >
 <Settings aria-hidden />
 </button>
 </div>
 <div className="mt-0.5 flex flex-wrap items-center justify-between gap-x-3 gap-y-1">
-<p className="min-w-0 text-base font-bold leading-[1.5]">
+<p className="inline-block max-w-full break-words rounded-full bg-[#1a1a1a] px-4 py-1.5 text-sm font-bold leading-[1.5] text-[#ffd400] [overflow-wrap:anywhere]">
 {place}から半径{radiusKm}km
 </p>
-<button
-type="button"
-onClick={() => openDrawer("place")}
-className="inline-flex min-h-11 shrink-0 items-center justify-center whitespace-nowrap rounded-full bg-[#1a1a1a] px-4 py-1.5 text-sm font-bold leading-[1.5] text-[#ffd400] hover:bg-black"
->
-場所と距離を変更
-</button>
 </div>
 </div>
 </header>
@@ -1338,10 +1345,10 @@ const urgency = periodUrgency(item.detail);
 // every other period is plain bold text.
 const periodClass =
 urgency === "today"
-? "inline-block max-w-full break-words rounded-full border border-[#e0311e]/50 bg-[#ffd9d2] px-3 py-0.5 text-base font-black leading-[1.5] tabular-nums text-[#8f1d12]"
+? "inline-block max-w-full break-words rounded-full border border-[#e0311e]/50 bg-[#ffd9d2] px-3 py-0.5 text-base font-black leading-[1.5] tabular-nums text-[#8f1d12] [overflow-wrap:anywhere]"
 : urgency === "tomorrow"
-? "inline-block max-w-full break-words rounded-full border border-[#d9a400]/60 bg-[#ffec99] px-3 py-0.5 text-base font-black leading-[1.5] tabular-nums text-[#5c4300]"
-: "inline-block max-w-full break-words text-base font-bold leading-[1.5] tabular-nums";
+? "inline-block max-w-full break-words rounded-full border border-[#d9a400]/60 bg-[#ffec99] px-3 py-0.5 text-base font-black leading-[1.5] tabular-nums text-[#5c4300] [overflow-wrap:anywhere]"
+: "inline-block max-w-full break-words text-base font-bold leading-[1.5] tabular-nums [overflow-wrap:anywhere]";
 
 return (
 <SwipeReveal
@@ -1366,11 +1373,11 @@ className={`${CARD_GRID_CLASS} min-w-0 flex-1 px-1 pt-3 ${item.couponCode ? "pb-
 left edge. The price or discount sits large on the right and is
 taken out of the content, so it is never shown twice. Empty rows
 are skipped, so an item without notes ends at the period. */}
-<span className="block break-words text-base font-bold leading-[1.5]">
+<span className="block break-words text-base font-bold leading-[1.5] [overflow-wrap:anywhere]">
 {item.store}
 </span>
 {deal.title && (
-<span className="mt-0.5 block break-words text-base leading-[1.5]">
+<span className="mt-0.5 block break-words text-base leading-[1.5] [overflow-wrap:anywhere]">
 {deal.title}
 </span>
 )}
@@ -1381,10 +1388,7 @@ are skipped, so an item without notes ends at the period. */}
 className={periodClass}
 >
 {period.map((segment, index) => (
-<span
-key={index}
-className={segment.length <= 14 ? "whitespace-nowrap" : undefined}
->
+<span key={index}>
 {segment}
 {index < period.length - 1 && "・"}
 </span>
@@ -1401,30 +1405,30 @@ className={segment.length <= 14 ? "whitespace-nowrap" : undefined}
 </span>
 )}
 {deal.description && (
-<span className="mt-1 block break-words text-sm leading-[1.5] text-[var(--dim)]">
+<span className="mt-1 block break-words text-sm leading-[1.5] text-[var(--dim)] [overflow-wrap:anywhere]">
 <HighlightedText text={deal.description} />
 </span>
 )}
 </span>
 {/* Price/discount area: fixed proportion, right-aligned, always
-reserved so the information area keeps its width. Long text
-shrinks to fit on one line instead of widening the area. */}
+reserved so the information area keeps its width. Long text wraps
+at a readable size instead of shrinking or widening the area. */}
 <span
 className="min-w-0 pt-0.5 text-right"
 style={{ containerType: "inline-size" }}
 >
 {deal.main && (
 <span
-className="block whitespace-nowrap font-black leading-[1.15] tabular-nums text-[var(--danger)]"
-style={{ fontSize: fitPriceFontSize(deal.main, 1.9) }}
+className="block break-words font-black leading-[1.15] tabular-nums text-[var(--danger)] [overflow-wrap:anywhere]"
+style={{ fontSize: fitPriceFontSize(deal.main, 1.9, 1.05) }}
 >
 {deal.main}
 </span>
 )}
 {deal.sub && (
 <span
-className="mt-0.5 block whitespace-nowrap font-bold leading-[1.4] tabular-nums text-[var(--dim)]"
-style={{ fontSize: fitPriceFontSize(deal.sub, 1) }}
+className="mt-0.5 block break-words font-bold leading-[1.4] tabular-nums text-[var(--dim)] [overflow-wrap:anywhere]"
+style={{ fontSize: fitPriceFontSize(deal.sub, 1, 0.85) }}
 >
 {deal.sub}
 </span>
@@ -2217,14 +2221,14 @@ selected && "bg-[var(--accent-soft)]",
 >
 <CandidateThumbnail candidate={candidate} />
 <span className="min-w-0">
-<span className="block break-words text-base font-bold leading-[1.5]">
+<span className="block break-words text-base font-bold leading-[1.5] [overflow-wrap:anywhere]">
 {candidate.store}
 </span>
-<span className="mt-0.5 block break-words text-base leading-[1.5]">
+<span className="mt-0.5 block break-words text-base leading-[1.5] [overflow-wrap:anywhere]">
 {candidate.genre}
 </span>
 {candidate.address && (
-<span className="mt-1 block break-words text-sm leading-[1.5] text-[var(--dim)]">
+<span className="mt-1 block break-words text-sm leading-[1.5] text-[var(--dim)] [overflow-wrap:anywhere]">
 {candidate.address}
 </span>
 )}
@@ -2653,14 +2657,14 @@ className={`${CARD_GRID_CLASS} min-h-11 w-full px-1 py-3 text-left`}
 >
 <CandidateThumbnail candidate={candidate} />
 <span className="min-w-0">
-<span className="block break-words text-base font-bold leading-[1.5]">
+<span className="block break-words text-base font-bold leading-[1.5] [overflow-wrap:anywhere]">
 {candidate.store}
 </span>
-<span className="mt-0.5 block break-words text-base leading-[1.5]">
+<span className="mt-0.5 block break-words text-base leading-[1.5] [overflow-wrap:anywhere]">
 {candidate.genre}
 </span>
 {candidate.address && (
-<span className="mt-1 block break-words text-sm leading-[1.5] text-[var(--dim)]">
+<span className="mt-1 block break-words text-sm leading-[1.5] text-[var(--dim)] [overflow-wrap:anywhere]">
 {candidate.address}
 </span>
 )}
@@ -2678,14 +2682,14 @@ className={`${CARD_GRID_CLASS} min-h-11 w-full px-1 py-3 text-left`}
 <div className={CARD_GRID_CLASS}>
 <CandidateThumbnail candidate={selected} />
 <div className="min-w-0">
-<p className="break-words text-base font-bold leading-[1.5]">
+<p className="break-words text-base font-bold leading-[1.5] [overflow-wrap:anywhere]">
 {selected.store}
 </p>
-<p className="mt-0.5 break-words text-base leading-[1.5]">
+<p className="mt-0.5 break-words text-base leading-[1.5] [overflow-wrap:anywhere]">
 {selected.genre}
 </p>
 {selected.address && (
-<p className="mt-1 break-words text-sm leading-[1.5] text-[var(--dim)]">
+<p className="mt-1 break-words text-sm leading-[1.5] text-[var(--dim)] [overflow-wrap:anywhere]">
 {selected.address}
 </p>
 )}

@@ -10,7 +10,7 @@ variant = "warning",
 return (
 <span
 className={cn(
-"inline-flex shrink-0 items-center rounded-full px-2 py-0.5 text-xs font-bold leading-[1.5]",
+"inline-flex max-w-full items-center break-words rounded-full px-2 py-0.5 text-center text-xs font-bold leading-[1.5] [overflow-wrap:anywhere]",
 variant === "warning"
 ? "bg-[var(--warn-bg)] text-[var(--warn-text)]"
 : variant === "ok"
