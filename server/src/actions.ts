@@ -23,6 +23,16 @@ import * as schema from "./schema";
 import { INITIAL_EDITION } from "./initialEdition";
 import { logoForStore } from "./storeLogos";
 import { CANDIDATE_CENTER, CANDIDATE_COORDS } from "./candidateCoords";
+import {
+TENANT_SWEEP_ADDITIONS,
+TENANT_SWEEP_CONDITION,
+TENANT_SWEEP_SEARCH_LOG,
+} from "./tenantSweep";
+import {
+WATCHLIST_REBUILD_ADDITIONS,
+WATCHLIST_REBUILD_CONDITION,
+WATCHLIST_REBUILD_SEARCH_LOG,
+} from "./watchlistRebuild";
 import { imageContracts } from "@space/privileged";
 
 const REFRESH_KEY = "deals";
@@ -283,12 +293,16 @@ show_attribution: "1",
 _nc_client_caller: "Muse_Artifact",
 _nc_client_id: "artifact_static",
 });
-// Center marker last: markers draw in order, so the center point
-// stays on top of the store pins instead of hiding under them.
-const markers = [
-...pinned.map((row) => `${row.lat},${row.lng}`),
-`scale:2|${centerLat},${centerLng}`,
+// One marker per coordinate group: mall tenants share the facility
+// coordinates, and hundreds of identical markers only hide each
+// other (and bloat the request). The list beside the image names
+// every store. Center marker last: markers draw in order, so the
+// center point stays on top of the store pins instead of hiding
+// under them.
+const markerCoords = [
+...new Set(pinned.map((row) => `${row.lat},${row.lng}`)),
 ];
+const markers = [...markerCoords, `scale:2|${centerLat},${centerLng}`];
 params.set("markers", markers.join("|"));
 params.set(
 "circles",
@@ -440,13 +454,16 @@ return null;
 
 /**
  * Resolves each candidate store's logo for the map-tab list. The
- * source is the caller-supplied logoUrl, else the previously saved
- * source, else the recorded chain logo table. Bytes are fetched once
- * per unique URL, margin-trimmed, and kept in ctx.blobs; a store
- * whose logo cannot be confirmed keeps its source URL with no blob
- * (the list renders the initial-letter fallback and a later save
- * retries). An unchanged store with a stored blob reuses it instead
- * of re-fetching every morning.
+ * recorded chain logo table wins over the caller-supplied logoUrl
+ * (a supplied URL can be a photo, a placeholder, or dead, which is
+ * how logos silently stopped showing); the supplied URL is only a
+ * fallback when the table has no logo or its fetch fails, and the
+ * previously saved source is the last fallback. Bytes are fetched
+ * once per unique URL, margin-trimmed, and kept in ctx.blobs; a
+ * store whose logo cannot be confirmed keeps its source URL with
+ * no blob (the list renders the initial-letter fallback and a
+ * later save retries). An unchanged store with a stored blob
+ * reuses it instead of re-fetching every morning.
  */
 async function resolveCandidateLogos(
 ctx: Ctx,
@@ -456,28 +473,28 @@ supplied: string | null;
 previous: { imageUrl: string | null; imageBlobKey: string | null } | null;
 }>,
 ): Promise<Array<{ imageUrl: string | null; imageBlobKey: string | null }>> {
-const resolved: Array<{ imageUrl: string | null; imageBlobKey: string | null }> =
-entries.map((entry) => {
+const plans = entries.map((entry) => {
 const previous = entry.previous;
 if (
 previous?.imageBlobKey &&
 (entry.supplied === null || entry.supplied === previous.imageUrl)
 ) {
-return { imageUrl: previous.imageUrl, imageBlobKey: previous.imageBlobKey };
-}
 return {
-imageUrl:
-entry.supplied ?? previous?.imageUrl ?? logoForStore(entry.store)?.url ?? null,
-imageBlobKey: null,
+kept: { imageUrl: previous.imageUrl, imageBlobKey: previous.imageBlobKey },
+candidates: [] as string[],
 };
+}
+const candidates = [
+logoForStore(entry.store)?.url ?? null,
+entry.supplied,
+previous?.imageUrl ?? null,
+].filter(
+(url, index, all): url is string =>
+typeof url === "string" && url.length > 0 && all.indexOf(url) === index,
+);
+return { kept: null, candidates };
 });
-const uniqueUrls = [
-...new Set(
-resolved
-.filter((entry) => entry.imageUrl && !entry.imageBlobKey)
-.map((entry) => entry.imageUrl as string),
-),
-];
+const uniqueUrls = [...new Set(plans.flatMap((plan) => plan.candidates))];
 const blobKeyByUrl = new Map<string, string | null>();
 await Promise.all(
 uniqueUrls.map(async (url) => {
@@ -485,11 +502,14 @@ const fetched = await fetchImageToBlob(ctx, url, "logo");
 blobKeyByUrl.set(url, fetched?.key ?? null);
 }),
 );
-return resolved.map((entry) =>
-entry.imageUrl && !entry.imageBlobKey
-? { ...entry, imageBlobKey: blobKeyByUrl.get(entry.imageUrl) ?? null }
-: entry,
-);
+return plans.map((plan) => {
+if (plan.kept) return plan.kept;
+for (const url of plan.candidates) {
+const key = blobKeyByUrl.get(url);
+if (key) return { imageUrl: url, imageBlobKey: key };
+}
+return { imageUrl: plan.candidates[0] ?? null, imageBlobKey: null };
+});
 }
 
 async function storeEdition(
@@ -504,42 +524,44 @@ items: z.infer<typeof itemInputSchema>[];
 },
 ): Promise<{ withImage: number }> {
 const db = ctx.db<typeof schema>();
-// Icons are unified on store logos. An agent-supplied imageUrl is a
-// logo found by 「店名 ロゴ」 search; items without one get the
-// recorded chain logo from the table. Signage/storefront photos are
-// never used; with no confirmed logo the row renders the
+// Icons are unified on store logos. The recorded chain logo table
+// wins over an agent-supplied imageUrl: a supplied URL can be a
+// signage photo, a placeholder image, or dead, and preferring it
+// is how logos silently stopped showing (スシロー・ココス・
+// 洋服の青山が頭文字、セブン-イレブンが「画像が取得できません」
+// になっていた). The supplied URL is only a fallback when the
+// table has no logo or its fetch fails. Signage/storefront photos
+// are never used; with no confirmed logo the row renders the
 // initial-letter fallback.
-const resolvedItems = edition.items.map((item) => {
-if (item.imageUrl) {
-return { ...item, imageKind: "logo" as const };
-}
-const found = logoForStore(item.store);
-return {
-...item,
-imageUrl: found?.url ?? null,
-imageKind: "logo" as const,
-};
+const logoPlans = edition.items.map((item) => {
+const candidates = [logoForStore(item.store)?.url ?? null, item.imageUrl].filter(
+(url, index, all): url is string =>
+typeof url === "string" && url.length > 0 && all.indexOf(url) === index,
+);
+return { item, candidates };
 });
-const uniqueImages = [
-...new Map(
-resolvedItems
-.filter(
-(item): item is typeof item & { imageUrl: string } =>
-typeof item.imageUrl === "string" && item.imageUrl.length > 0,
-)
-.map((item) => [
-`${item.imageKind}:${item.imageUrl}`,
-{ url: item.imageUrl, kind: item.imageKind },
-]),
-).values(),
-];
+const uniqueImages = [...new Set(logoPlans.flatMap((plan) => plan.candidates))];
 const blobKeyByImage = new Map<string, string | null>();
 await Promise.all(
-uniqueImages.map(async ({ url, kind }) => {
-const fetched = await fetchImageToBlob(ctx, url, kind);
-blobKeyByImage.set(`${kind}:${url}`, fetched?.key ?? null);
+uniqueImages.map(async (url) => {
+const fetched = await fetchImageToBlob(ctx, url, "logo");
+blobKeyByImage.set(url, fetched?.key ?? null);
 }),
 );
+const resolvedItems = logoPlans.map(({ item, candidates }) => {
+for (const url of candidates) {
+const key = blobKeyByImage.get(url);
+if (key) {
+return { ...item, imageKind: "logo" as const, imageUrl: url, imageBlobKey: key };
+}
+}
+return {
+...item,
+imageKind: "logo" as const,
+imageUrl: candidates[0] ?? null,
+imageBlobKey: null as string | null,
+};
+});
 // 新着判定: compare against the previous stored edition. Same store +
 // same title yesterday means not new. With no previous edition (first
 // save) nothing is marked new. A same-day re-save carries the flags
@@ -594,9 +616,7 @@ title: item.title,
 detail: item.detail,
 url: item.url,
 imageUrl: item.imageUrl ?? null,
-imageBlobKey: item.imageUrl
-? (blobKeyByImage.get(`${item.imageKind}:${item.imageUrl}`) ?? null)
-: null,
+imageBlobKey: item.imageBlobKey,
 imageKind: item.imageKind,
 sortOrder: index,
 })),
@@ -613,10 +633,7 @@ await db.delete(schema.editions).where(eq(schema.editions.id, row.id));
 }
 }
 return {
-withImage: resolvedItems.filter(
-(item) =>
-item.imageUrl && blobKeyByImage.get(`${item.imageKind}:${item.imageUrl}`),
-).length,
+withImage: resolvedItems.filter((item) => item.imageBlobKey).length,
 };
 }
 
@@ -640,17 +657,22 @@ return [
 : []),
 "【候補リスト（監視リスト）の作り方と使い方】固定の店舗リストには頼らず、店名を1つずつ足す形にもしない。候補リストは保存して使い回し、毎朝ゼロから作り直さない。",
 "- セールとイベントの監視対象はチェーン店だけにする。チェーン店とは、同じブランドで複数店舗を展開する店をいう。全国チェーンに加え、五味八珍や炭焼きレストランさわやかのような、地域で複数店舗を展開するローカルチェーンも含める（この2つは例であり、固定リストではない）。個人経営・単独店舗の店は、業種が合ってもセール・イベントの候補リストに入れず、セール・イベントにも載せない。複数店舗の展開を確認できない店は個人経営として扱い、セール・イベントの対象にしない。チェーンで運営される商業施設そのものと、その中のチェーン店テナントは対象になる。公共・文化施設、単独のイベント会場、自治体・地域の祭りなど、チェーン店でない主催者のイベントは載せない。",
-"- 新店情報だけは個人経営も対象にする。新店の発見経路（地域メディアの新店記事、商業施設のお知らせ、地図・店舗検索の新店情報等）では個人経営も拾い、新店カテゴリに載せる。個人経営のオープン記念セールは、セールカテゴリではなく新店として扱う範囲で載せる。個人経営の通常のセール・イベント・閉店セールは載せない。新店として見つけた個人経営の店は候補リストには入れない（入れるとセール・イベントの監視対象になってしまう）。チェーン店の新店は候補リストにも加える。",
-"- まず getCandidates で保存済み候補リストを見る。候補が空のとき（初回）、保存済みの場所・半径が今の条件と違うとき（場所や半径が変わったとき）、前回の洗い出し日（enumeratedDateIso）から7日以上たったとき（週1回の洗い替え）は、業種ごとの洗い出しをやり直して候補リストを作り直し、saveCandidates で保存する（enumeratedDateIso は今日）。それ以外の毎朝は、保存済み候補（チェーン店）すべてについてセール・割引・イベントの有無を確認し、あわせて新店（個人経営を含む）・チェーン店の閉店・移転の差分を確認して候補リストを更新し、saveCandidates で保存し直す（enumeratedDateIso は前回の洗い出し日のまま変えない）。閉店が確認できたチェーン店は候補から外す。保存済み候補に個人経営・単独店舗・公共施設が混ざっていたら、新しい基準に合わせて外す。",
+"- 新店情報だけは個人経営も対象にし、監視リストとは別経路で拾う。新店の発見経路は、地域メディアの新店記事、商業施設のオープン・リニューアルのお知らせ、「市区町村名 オープン」検索の3つを毎朝確認する。個人経営も拾い、新店カテゴリに載せる。個人経営のオープン記念セールは、セールカテゴリではなく新店として扱う範囲で載せる。個人経営の通常のセール・イベント・閉店セールは載せない。新店として見つけた個人経営の店は候補リストには入れない（入れるとセール・イベントの監視対象になってしまう）。チェーン店の新店は候補リストにも加える。",
+"- まず getCandidates で保存済み候補リストを見る。候補が空のとき（初回）、保存済みの場所・半径が今の条件と違うとき（場所や半径が変わったとき）、前回の洗い出し日（enumeratedDateIso）から7日以上たったときは、洗い替えを1日で全部やらず、経路・業種を7つに分けて毎日7分の1ずつ洗い替える（1日目：チェーン一覧の小売、2日目：チェーン一覧の飲食、3日目：チェーン一覧のサービス、4日目：OpenStreetMap、5日目：商業施設テナント一覧、6日目：チラシ集約サイト、7日目：検証と差分の反映）。洗い替えの最終日に enumeratedDateIso を今日にする。それ以外の毎朝は、保存済み候補を店舗ごとではなくチェーン単位で確認する（同じチェーンの店舗は本部キャンペーンを1回確認し、店舗固有の企画だけ店舗ごとに見る）。セール・割引・イベントの有無を確認し、あわせて新店（個人経営を含む）・チェーン店の閉店・移転の差分を確認して候補リストを更新し、saveCandidates で保存し直す（enumeratedDateIso は前回の洗い出し日のまま変えない）。閉店が確認できたチェーン店は候補から外す。保存済み候補に個人経営・単独店舗・公共施設が混ざっていたら、新しい基準に合わせて外す。",
 "- 候補リストは地図表示にも使う。saveCandidates には、中心の場所の座標（centerLat / centerLng）と、各候補の住所から取得した座標（lat / lng）を付ける。座標は住所のジオコーディング、または地図・店舗検索で店そのものを特定して取得し、町名・市区町村の中心のような粗い座標や、別の店の座標は付けない。商業施設内のテナントは、その施設の座標でよい。座標が確認できない店は lat / lng を省略する（地図に出ない店として一覧に表示される。推測で付けない）。既に保存済みの座標は getCandidates で返るので、そのまま引き継ぎ、毎回取得し直さない。座標を取得するのは、新しく候補に入る店、移転した店、住所が変わった店、中心の場所が変わったときだけ。住所は番地まで書く（町名だけの住所は座標が取れないことがある）。",
 "- 候補リストは地図タブのお店の一覧にもロゴ付きで表示される。saveCandidates の各候補に logoUrl（「店名 ロゴ」で検索したお店のロゴ画像URL。公式サイトのロゴを優先し、同じチェーンは同じロゴでよい。セールの告知画像、商品・料理写真、看板・外観の写真、別の店のロゴは使わない）を付ける。getCandidates で返る既存の logoUrl はそのまま引き継ぎ、毎回検索し直さない。検索するのは新しく候補に入る店だけ。ロゴが確認できない店は logoUrl を省略する（店名の頭文字表示になる）。画像はサーバーが取得し、余白を切り取って保存する。",
-"- 洗い出しは次の順序で行う。1. 業種と地区で分けて、圏内の店を洗い出す。この段階では全国チェーン、ローカルチェーン、個人経営を区別せず拾う。どのローカルチェーンがあるかは分からないから洗い出すのであり、チェーン名を知らないと探せない形（ローカルチェーンを別に探す経路）は作らない。2. 洗い出した店について、チェーン店かどうかを判定する（複数店舗を展開しているか、公式サイトに店舗一覧があるか）。3. チェーン店だけをセール・イベントの監視リストに入れる。個人経営は新店情報の対象としてだけ扱う。対象業種は、日常的に利用し、割引やクーポン、体験で得をする業種だけにする。小売（スーパー、ドラッグストア、コンビニ、衣料・生活用品、家電、ホームセンター等）に加え、消費者向けサービス業では、飲食、美容・理容、エステ・リラクゼーション、整体・接骨、フィットネス、習い事・スクール、レジャー・映画・カラオケ・ボウリング・ゲーム、温泉・日帰り入浴、クリーニング、写真館、ペット関連、ガソリンスタンド、洗車・車検・整備、レンタル、家事代行、小規模な修理など、日常利用で割引が効くものを入れる。公共・文化施設はチェーン店ではないため入れない。不動産、葬儀、結婚式場、自動車販売、大規模リフォーム、保険・金融、士業など、高額・低頻度・契約前提のものは入れない。この業種一覧は例であり上限にしない。新しい業種は、日常的に利用し割引やクーポン、体験で得をするかどうかという基準に合うかで判断する。チェーン店の新店・閉店情報も候補へ反映する。個人経営の新店は候補に入れず、新店情報としてだけ拾う。",
+"- 監視リストの作成は次の4経路をこの順序で行い、経路ごとに取得件数を記録する。経路1（チェーンから探す）：対象業種の全国チェーンと、その都道府県のローカルチェーンの一覧を先に作る（作り方は下記）。チェーンごとに公式の店舗検索で市区町村を指定して圏内店舗を確認し、公式検索が使えないチェーンは「チェーン名 市区町村名」で検索して店舗名と住所を確認する。経路2（地図データで拾う）：OpenStreetMapのOverpass APIで中心座標と半径を指定し、圏内の店を全件取得する（取得条件は下記）。経路3（施設とチラシで補う）：圏内の商業施設は公式テナント一覧・ショップガイドを実際に開いて全テナントを1件ずつ判定し、スーパーとドラッグストアはチラシ集約サイト（トクバイ・Shufoo）の市区町村掲載店舗一覧を全件見る。経路4（判定と検証）：集めた店をチェーン判定と業種基準にかけ、チェーン店だけを監視リストに入れ、正解セットで漏れを検証する（下記）。",
+"- チェーン一覧の作り方：対象業種ごとに、全国展開するチェーンを業種名で検索して列挙し（例：「スーパー チェーン 一覧」「ファミリーレストラン チェーン」）、あわせてその都道府県で複数店舗を展開するローカルチェーンを「都道府県名 ローカルチェーン スーパー」のように業種ごとに検索して列挙する。静岡県の例：遠鉄ストア、杏林堂薬局、エブリィビッグデー（ビッグ富士）、炭焼きレストランさわやか、五味八珍、食鮮館タイヨー、知久屋。チェーン一覧は上限にしない。経路2・3で見つかった店のチェーン名は一覧に足し、次回から経路1でも確認する。一覧のチェーンは、圏内に店がなさそうでも1つずつ確認し、0件として記録する。",
+"- Overpass APIの取得条件：中心の場所の座標（centerLat / centerLng）と半径（m）を指定し、shopタグのある店、amenityが restaurant / cafe / fast_food / ice_cream / pharmacy / fuel / cinema / karaoke_box / bowling_alley の店、leisureが fitness_centre / amusement_arcade / sports_centre の店を、nameタグがあるものだけ取得する。クエリの形：[out:json][timeout:90];(nw[\"shop\"][\"name\"](around:半径m,中心緯度,中心経度);nw[\"amenity\"~\"^(restaurant|cafe|fast_food|ice_cream|pharmacy|fuel|cinema|karaoke_box|bowling_alley)$\"][\"name\"](around:半径m,中心緯度,中心経度);nw[\"leisure\"~\"^(fitness_centre|amusement_arcade|sports_centre)$\"][\"name\"](around:半径m,中心緯度,中心経度););out center tags;。公式エンドポイントが混雑で失敗したらミラー（overpass.openstreetmap.fr等）で再試行する。取得した全件をチェーン判定にかけ、個人経営・公共施設・対象外業種（自動車販売等）は外す。OSMは登録がまばらな地域があるため、OSMにないことを店がない証拠にしない。",
+"- テナント一覧の洗い方：圏内の商業施設（ショッピングモール・大型商業施設）を先に列挙し、施設ごとに公式テナント一覧・ショップガイドを開いて全テナントを数え、1件ずつチェーン判定と業種基準にかける。既に候補にあるテナント、基準外（金融・保険・不動産・自動車販売・宝くじ・公共施設・医療・契約前提の携帯キャリアショップ等）、個人経営・単独店を除いた残りを候補に加える。テナントは施設の住所と座標で保存する。ロゴは施設公式のテナントロゴ画像を使い、店舗外観写真は使わない。",
+"- チラシ集約サイトの見方：トクバイとShufooで市区町村の掲載店舗一覧を開き、スーパーとドラッグストアの掲載店舗を全件数えて候補と突き合わせる。掲載されていない店はチラシ経路では拾えないため、経路1・2で補う。チラシの有無で候補への出入りを決めない。",
+"- チェーン判定の基準：同じブランドで複数店舗を展開していること。公式サイトに店舗一覧・店舗検索があるか、同じ店名の店舗が複数確認できるかで判定する。全国チェーンとローカルチェーンは同じ扱い。複数店舗の展開を確認できない店は個人経営として扱い、セール・イベントの候補に入れない。運営会社名や旧ブランド名が店名と違うチェーンは、店名に運営会社・旧名を併記して候補に残す（例：エブリィビッグデー（ビッグ富士））。対象業種は、日常的に利用し、割引やクーポン、体験で得をする業種だけにする。小売（スーパー、ドラッグストア、コンビニ、衣料・生活用品、家電、ホームセンター等）に加え、飲食、美容・理容、エステ・リラクゼーション、整体・接骨、フィットネス、習い事・スクール、レジャー・映画・カラオケ・ボウリング・ゲーム、温泉・日帰り入浴、クリーニング、写真館、ペット関連、ガソリンスタンド、洗車・車検・整備、レンタル、家事代行、小規模な修理を入れる。不動産、葬儀、結婚式場、自動車販売、大規模リフォーム、保険・金融、士業など、高額・低頻度・契約前提のものは入れない。公共・文化施設は入れない。",
+"- 半径の判定方法：店の住所をジオコーディングして座標を取り、中心座標からの直線距離が半径以内かで判定する。商業施設テナントは施設の座標で判定する。住所が町名までしか分からない店は、地図・店舗検索で店そのものを特定して座標を取る。圏内か確認できない店は入れない。境界付近（半径の前後200m）は住所の番地まで確認してから判定する。",
+"- 検証（正解セットの確認）：洗い出しの最後に、過去に漏れた店と、その地域で確実にあるはずの店を正解セットとして1件ずつ候補リストと突き合わせる。磐田駅・半径5kmの正解セットは、エブリィビッグデー（ビッグ富士）、バロー、マックスバリュ、無印良品、ガソリンスタンド（ENEOS・apollostation・コスモ石油等）、炭焼きレストランさわやか、ミスタードーナツ。別の場所では、その地域で漏れやすいローカルチェーンと施設内テナントを正解セットにする。正解セットの店が候補にない場合は漏れとして扱い、店名を足して済ませず、どの経路で落ちたかを見直してその経路をやり直す。検証結果（正解セットの件数と入っていた件数）は notes に書く。",
+`- チェーン一覧を作る対象業種は、次の業種名一覧を全部使う（例ではなく、この一覧そのものが対象業種）。業種名一覧：${SEARCH_GENRES.join("、")}。この一覧にない業種でも、日常的に利用し割引やクーポン、体験で得をするという基準に合えばチェーン一覧に加え、その業種も記録する。逆に一覧の業種は省略しない（圏内に店がなさそうでもチェーンを確認し、0件として記録する）。`,
 "- 割引の表示に法的な制限がある分野が基準に合って候補に入る場合は、公式に公表されている企画だけを対象にし、誇大な表現をしない。確認できない割引は載せない。",
-"- 洗い出しは複数の経路で行い、1つのリストに頼らない：地図・店舗検索（場所名＋業種で検索）、チェーン公式の店舗案内・店舗検索、商業施設のテナント一覧（施設ごとに全テナントを洗う）、チラシ集約サイト（トクバイ等の業種別掲載店舗一覧を全件見る）、地域メディアの新店・閉店・移転情報。経路どうしで突き合わせ、1つの経路でしか出てこない店も洗い出し結果に残し、チェーン判定にかける。検索ワードは次の一覧と形に従う。洗い出した店は、公式の店舗一覧等で複数店舗の展開を確認できたものだけを候補に入れる。運営会社名や旧ブランド名が店名と違うチェーンは、店名に運営会社・旧名を併記して候補に残す（例：店名が変わっていても公式サイトの会社名で確認できる形にする）。",
-`- 洗い出しの検索ワードは、次の業種名一覧を全部使う（例ではなく、この一覧そのものが対象業種）。業種名一覧：${SEARCH_GENRES.join("、")}。この一覧にない業種でも、日常的に利用し割引やクーポン、体験で得をするという基準に合えば検索ワードに加え、そのワードも記録する。逆に一覧の業種は省略しない（圏内に店がなさそうでも検索し、0件として記録する）。`,
-"- 検索ワードの形は「場所名＋業種名」と「地区名＋業種名」の2形にする（例の形：「磐田駅 スーパー」「今之浦 スーパー」。地区名はその土地のものに置き換える）。地区名は、中心の場所から半径圏内にかかる町名・地区名を先に洗い出して全部使う。場所名だけの検索は上位の全国チェーンに寄り、ローカルチェーンが漏れるため、地区名でも検索する。検索は料理名・商品名ではなく業種名で行い、地図・店舗検索のカテゴリ検索の結果を最後まで確認する。",
-"- 洗い出しの記録：実際に使った検索ワード（場所名＋業種名と地区名＋業種名のすべて）と、各ワードで確認した件数（検索結果を最後まで確認した店舗数。0件なら0）を記録し、saveCandidates の searchLog に [{keyword, checkedCount}] の形で候補リストと一緒に保存する。商業施設のテナント一覧、チラシ集約サイト、公式の店舗案内などの経路も、「施設名 テナント一覧」のようにワードとして同じ形で記録する。記録がない洗い出しは後から検証できないため、完了とみなさない。毎朝の差分確認で追加検索をした場合は、getCandidates で返る searchLog にそのワードと件数を加え（同じワードは新しい件数で置き換え）、保存し直す。",
-"- 主要チェーンの一覧は、洗い出し結果の突き合わせの補助としてだけ使い、監視対象の上限にしない。一覧にない店でも、業種と地区の洗い出しで見つかり、チェーン判定を通れば候補に入れる。",
+"- 洗い出しの記録：経路ごとに、使った検索ワードと確認した件数を saveCandidates の searchLog に [{keyword, checkedCount}] の形で候補リストと一緒に保存する。経路1はチェーンごとに「チェーン名 市区町村名」をワードとし、checkedCount はそのチェーンで確認した店舗数（圏外含む。0件なら0）。経路2は「OpenStreetMap Overpass 半径○km」をワードとし、checkedCount は取得した店の総数。経路3は施設ごとに「施設名 テナント一覧」（checkedCount はテナント総数）と、「トクバイ 市区町村名 掲載店舗」「Shufoo 市区町村名 掲載店舗」（checkedCount は掲載店舗数）。経路ごとの取得件数（候補に加えた件数）と検証結果は notes に書く。記録がない経路は実行していないものとして扱い、記録がない洗い出しは完了とみなさない。毎朝の差分確認で追加検索をした場合は、getCandidates で返る searchLog にそのワードと件数を加え（同じワードは新しい件数で置き換え）、保存し直す。",
+"- チェーン一覧は監視対象の上限にしない。一覧にない店でも、経路2・3で見つかり、チェーン判定を通れば候補に入れ、そのチェーン名を一覧に足す。",
 "- 前日の一覧にあった店は、翌日も必ず確認する（まず getEdition で前日の一覧を見る）。前日にあって今日載せない項目は、企画が終了したのか確認漏れなのかを区別し、漏れなら載せ直す。終了したものは、その理由を記録する。前日のチェーン店が候補リストにない場合は漏れとして扱う。前日の項目が個人経営のセール・イベントや公共施設のイベントだった場合は、基準変更で対象外になったものとして載せず、その理由を記録する（確認漏れとは区別する）。個人経営の新店は、オープンから1週間程度の間は前日分から引き継いで確認する。",
 "- 場所と半径が変わっても、同じ方法でその地域の候補を洗い出す。特定の地域の店名を前提にしない。",
 "- 確認した店と、載せなかった理由（割引率不足、圏外、根拠リンクなし、企画なし等）を記録し、replaceEdition の notes に、業種ごとの確認済み候補と除外理由の要約を入れる。",
@@ -685,6 +707,189 @@ return [
 "- 並びはセール→イベント→新店の順。各カテゴリ内は、通常の項目を終了・開催が近い順に先に並べ、予告の項目はその後ろに開始・オープン・閉店が近い順に並べる。",
 "- 調査が完了しなかった場合や、基準を満たす項目を1件も確認できなかった場合は、replaceEdition を呼ばずに終了する（前回の表示が残る）。推測で項目を作らない。",
 ].join("\n");
+}
+
+/**
+ * Repairs stored deal-item icons onto the recorded chain logos:
+ * an item whose store has a table logo gets it fetched,
+ * margin-trimmed, and stored in owned blob storage, replacing a
+ * supplied photo, placeholder, or dead URL (the cause of logos
+ * silently not showing). A photo with no confirmed logo is
+ * cleared to the initial-letter fallback; an existing logo not in
+ * the table is kept. Safe to run again.
+ */
+async function unifyDealLogos(ctx: Ctx): Promise<{
+total: number;
+logo: number;
+fallback: number;
+replaced: number;
+cleared: number;
+failed: number;
+}> {
+const db = ctx.db<typeof schema>();
+const items = await db.select().from(schema.dealItems);
+const uniqueUrls = [
+...new Set(
+items
+.map((item) => logoForStore(item.store)?.url)
+.filter((url): url is string => typeof url === "string"),
+),
+];
+const fetchedByUrl = new Map<string, { key: string; trimmed: boolean } | null>();
+await Promise.all(
+uniqueUrls.map(async (url) => {
+fetchedByUrl.set(url, await fetchImageToBlob(ctx, url, "logo"));
+}),
+);
+let replaced = 0;
+let cleared = 0;
+let failed = 0;
+for (const item of items) {
+const found = logoForStore(item.store);
+if (found) {
+if (
+item.imageKind === "logo" &&
+item.imageUrl === found.url &&
+item.imageBlobKey
+) {
+continue;
+}
+const fetched = fetchedByUrl.get(found.url) ?? null;
+if (!fetched) {
+failed += 1;
+if (item.imageKind === "photo" && item.imageBlobKey) {
+// A photo must not stay even when the logo fetch fails.
+await db
+.update(schema.dealItems)
+.set({ imageUrl: null, imageBlobKey: null, imageKind: "logo" })
+.where(eq(schema.dealItems.id, item.id));
+cleared += 1;
+}
+continue;
+}
+await db
+.update(schema.dealItems)
+.set({
+imageUrl: found.url,
+imageBlobKey: fetched.key,
+imageKind: "logo",
+})
+.where(eq(schema.dealItems.id, item.id));
+replaced += 1;
+} else if (item.imageKind === "photo" && item.imageBlobKey) {
+await db
+.update(schema.dealItems)
+.set({ imageUrl: null, imageBlobKey: null, imageKind: "logo" })
+.where(eq(schema.dealItems.id, item.id));
+cleared += 1;
+}
+}
+const after = await db.select().from(schema.dealItems);
+const logoCount = after.filter(
+(item) => item.imageKind === "logo" && item.imageBlobKey,
+).length;
+return {
+total: after.length,
+logo: logoCount,
+fallback: after.length - logoCount,
+replaced,
+cleared,
+failed,
+};
+}
+
+/**
+ * Merges recorded sweep/rebuild additions into the saved candidate
+ * list once (matched by store name, so re-running adds nothing),
+ * fetching logos (recorded chain logo table first, then the
+ * supplied logo URL), repairing logos of already-saved additions
+ * that have none, merging the route search-log entries, and
+ * regenerating the static fallback map image.
+ */
+async function mergeCandidateAdditions(
+ctx: Ctx,
+additions: Array<{
+store: string;
+genre: string;
+address: string | null;
+lat: number | null;
+lng: number | null;
+url?: string | null;
+logoUrl?: string | null;
+}>,
+searchLog: SearchLogEntry[],
+): Promise<{ added: number }> {
+const db = ctx.db<typeof schema>();
+const meta = await loadCandidateMeta(ctx);
+if (!meta) return { added: 0 };
+const existing = await loadCandidateRows(ctx);
+const existingByName = new Map(existing.map((row) => [row.store, row]));
+const fresh = additions.filter((addition) => !existingByName.has(addition.store));
+const logos = await resolveCandidateLogos(
+ctx,
+fresh.map((addition) => ({
+store: addition.store,
+supplied: addition.logoUrl ?? null,
+previous: null,
+})),
+);
+const startOrder =
+existing.reduce((max, row) => Math.max(max, row.sortOrder), -1) + 1;
+if (fresh.length > 0) {
+await db.insert(schema.candidateStores).values(
+fresh.map((addition, index) => ({
+store: addition.store,
+genre: addition.genre,
+address: addition.address,
+lat: addition.lat,
+lng: addition.lng,
+url: addition.url ?? null,
+imageUrl: logos[index]?.imageUrl ?? null,
+imageBlobKey: logos[index]?.imageBlobKey ?? null,
+sortOrder: startOrder + index,
+})),
+);
+}
+const repair = additions.filter((addition) => {
+const row = existingByName.get(addition.store);
+return row !== undefined && !row.imageBlobKey;
+});
+if (repair.length > 0) {
+const repairLogos = await resolveCandidateLogos(
+ctx,
+repair.map((addition) => ({
+store: addition.store,
+supplied: addition.logoUrl ?? null,
+previous: existingByName.get(addition.store) ?? null,
+})),
+);
+for (const [index, addition] of repair.entries()) {
+const row = existingByName.get(addition.store);
+const logo = repairLogos[index];
+if (!row || !logo) continue;
+if (logo.imageUrl !== row.imageUrl || logo.imageBlobKey !== row.imageBlobKey) {
+await db
+.update(schema.candidateStores)
+.set({ imageUrl: logo.imageUrl, imageBlobKey: logo.imageBlobKey })
+.where(eq(schema.candidateStores.id, row.id));
+}
+}
+}
+const merged = new Map(
+parseSearchLog(meta.searchLog).map((entry) => [entry.keyword, entry]),
+);
+for (const entry of searchLog) {
+merged.set(entry.keyword, entry);
+}
+await db
+.update(schema.candidateMeta)
+.set({
+searchLog: JSON.stringify([...merged.values()]),
+updatedAt: new Date(),
+})
+.where(eq(schema.candidateMeta.id, 1));
+await refreshMapFallback(ctx);
+return { added: fresh.length };
 }
 
 export const Actions = {
@@ -1285,7 +1490,7 @@ return { imported: true, total: INITIAL_EDITION.items.length};
 
 unifyLogos: defineAction({
 description:
-"Unifies stored item icons on store logos: items whose store has a recorded logo (found by 「店名 ロゴ」 search, official first) get that logo fetched, margin-trimmed, and stored in owned blob storage, replacing any signage/storefront photo. Items with a photo but no confirmed logo lose the photo and render the initial-letter fallback; an existing logo not in the table is kept. Returns total, logo, and fallback counts plus how many were replaced or cleared. Safe to run again.",
+"Unifies stored item icons on store logos: items whose store has a recorded logo (found by 「店名 ロゴ」 search, official first) get that logo fetched, margin-trimmed, and stored in owned blob storage, replacing any signage/storefront photo, placeholder, or dead supplied URL. Items with a photo but no confirmed logo lose the photo and render the initial-letter fallback; an existing logo not in the table is kept. Returns total, logo, and fallback counts plus how many were replaced or cleared. Safe to run again.",
 privileged: [imageContracts.trimLogoImage],
 request: z.object({}),
 response: z.object({
@@ -1297,76 +1502,106 @@ cleared: z.number().int(),
 failed: z.number().int(),
 }),
 async handler(ctx) {
-const db = ctx.db<typeof schema>();
-const items = await db.select().from(schema.dealItems);
-const uniqueUrls = [
-...new Set(
-items
-.map((item) => logoForStore(item.store)?.url)
-.filter((url): url is string => typeof url === "string"),
-),
-];
-const fetchedByUrl = new Map<string, { key: string; trimmed: boolean } | null>();
-await Promise.all(
-uniqueUrls.map(async (url) => {
-fetchedByUrl.set(url, await fetchImageToBlob(ctx, url, "logo"));
-}),
-);
-let replaced = 0;
-let cleared = 0;
-let failed = 0;
-for (const item of items) {
-const found = logoForStore(item.store);
-if (found) {
-if (
-item.imageKind === "logo" &&
-item.imageUrl === found.url &&
-item.imageBlobKey
-) {
-continue;
-}
-const fetched = fetchedByUrl.get(found.url) ?? null;
-if (!fetched) {
-failed += 1;
-if (item.imageKind === "photo" && item.imageBlobKey) {
-// A photo must not stay even when the logo fetch fails.
-await db
-.update(schema.dealItems)
-.set({ imageUrl: null, imageBlobKey: null, imageKind: "logo" })
-.where(eq(schema.dealItems.id, item.id));
-cleared += 1;
-}
-continue;
-}
-await db
-.update(schema.dealItems)
-.set({
-imageUrl: found.url,
-imageBlobKey: fetched.key,
-imageKind: "logo",
-})
-.where(eq(schema.dealItems.id, item.id));
-replaced += 1;
-} else if (item.imageKind === "photo" && item.imageBlobKey) {
-await db
-.update(schema.dealItems)
-.set({ imageUrl: null, imageBlobKey: null, imageKind: "logo" })
-.where(eq(schema.dealItems.id, item.id));
-cleared += 1;
-}
-}
-const after = await db.select().from(schema.dealItems);
+const result = await unifyDealLogos(ctx);
 ctx.invalidateQueries();
-const logoCount = after.filter(
-(item) => item.imageKind === "logo" && item.imageBlobKey,
-).length;
+return result;
+},
+}),
+
+applyTenantSweep: defineAction({
+description:
+"Applies the recorded 2026-12-13 commercial-facility tenant-list sweep （ららぽーと磐田162件・アピタ磐田46件・イオンタウン磐田20件の全テナントを確認） to the saved candidate list for 磐田駅から半径5km: adds the 157 chain tenants that were missing (ミスタードーナツ2店を含む。店名で照合するので再実行しても増えない), with facility address and coordinates, fetching and margin-trimming each logo into owned blob storage (recorded chain logo table first, then the facility's official tenant logo). Records the sweep in the search log, regenerates the static fallback map image, and repairs stored deal-item logos onto the recorded chain logos. When the saved condition is not 磐田駅・半径5km it adds nothing and only repairs deal logos. Returns added, skipped, total, withLogo, and the deal-logo repair counts.",
+privileged: [imageContracts.trimLogoImage],
+request: z.object({}),
+response: z.object({
+added: z.number().int(),
+skipped: z.number().int(),
+total: z.number().int(),
+withLogo: z.number().int(),
+dealLogo: z.number().int(),
+dealFallback: z.number().int(),
+dealReplaced: z.number().int(),
+}),
+async handler(ctx) {
+const meta = await loadCandidateMeta(ctx);
+let added = 0;
+if (
+meta &&
+meta.place === TENANT_SWEEP_CONDITION.place &&
+meta.radiusKm === TENANT_SWEEP_CONDITION.radiusKm
+) {
+added = (
+await mergeCandidateAdditions(
+ctx,
+TENANT_SWEEP_ADDITIONS,
+TENANT_SWEEP_SEARCH_LOG,
+)
+).added;
+}
+const deal = await unifyDealLogos(ctx);
+ctx.invalidateQueries();
+const after = await loadCandidateRows(ctx);
 return {
+added,
+skipped: TENANT_SWEEP_ADDITIONS.length - added,
 total: after.length,
-logo: logoCount,
-fallback: after.length - logoCount,
-replaced,
-cleared,
-failed,
+withLogo: after.filter((row) => row.imageBlobKey).length,
+dealLogo: deal.logo,
+dealFallback: deal.fallback,
+dealReplaced: deal.replaced,
+};
+},
+}),
+
+applyWatchlistRebuild: defineAction({
+description:
+"Applies the recorded 2026-12-13 watchlist rebuild for 磐田駅から半径5km, made with the new method in order: 1. chain-first （全国チェーンと静岡県のローカルチェーンをチェーンごとに公式店舗検索・「チェーン名 磐田市」検索で確認。コンビニ・ガソリンスタンドは店舗ごとに確認）, 2. OpenStreetMap Overpass APIで半径5km圏内の店74件を取得， 3. 商業施設テナント一覧全件（ららぽーと磐田162・アピタ磐田46・イオンタウン磐田20）とチラシ集約サイト（トクバイ磐田市掲載20件）で補完， 4. チェーン店だけ・日常利用業種だけに判定し、半径は住所ジオコーディングの直線距離で判定、漏れた7件（エブリィビッグデー（ビッグ富士）・バロー・マックスバリュ・無印良品・ガソリンスタンド・さわやか・ミスタードーナツ）全件の存在を検証済み。テナント追加157件と作り直し追加75件（チェーン経路56・チラシ経路16・OSM経路3）を店名照合で一度だけ統合し（再実行しても増えない）、ロゴ取得・余白切り取り、経路ごとの検索ワードと確認件数の記録、静止画地図の再生成、保存済みセール項目のロゴ修復まで行う。保存条件が磐田駅・半径5kmでない場合は追加せず、セール項目のロゴ修復だけ行う。Returns tenantAdded, rebuildAdded, total, withLogo, and the deal-logo repair counts.",
+privileged: [imageContracts.trimLogoImage],
+request: z.object({}),
+response: z.object({
+tenantAdded: z.number().int(),
+rebuildAdded: z.number().int(),
+total: z.number().int(),
+withLogo: z.number().int(),
+dealLogo: z.number().int(),
+dealFallback: z.number().int(),
+dealReplaced: z.number().int(),
+}),
+async handler(ctx) {
+const meta = await loadCandidateMeta(ctx);
+let tenantAdded = 0;
+let rebuildAdded = 0;
+if (
+meta &&
+meta.place === WATCHLIST_REBUILD_CONDITION.place &&
+meta.radiusKm === WATCHLIST_REBUILD_CONDITION.radiusKm
+) {
+tenantAdded = (
+await mergeCandidateAdditions(
+ctx,
+TENANT_SWEEP_ADDITIONS,
+TENANT_SWEEP_SEARCH_LOG,
+)
+).added;
+rebuildAdded = (
+await mergeCandidateAdditions(
+ctx,
+WATCHLIST_REBUILD_ADDITIONS,
+WATCHLIST_REBUILD_SEARCH_LOG,
+)
+).added;
+}
+const deal = await unifyDealLogos(ctx);
+ctx.invalidateQueries();
+const after = await loadCandidateRows(ctx);
+return {
+tenantAdded,
+rebuildAdded,
+total: after.length,
+withLogo: after.filter((row) => row.imageBlobKey).length,
+dealLogo: deal.logo,
+dealFallback: deal.fallback,
+dealReplaced: deal.replaced,
 };
 },
 }),

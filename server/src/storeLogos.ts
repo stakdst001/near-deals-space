@@ -164,6 +164,9 @@ export const STORE_LOGOS: Record<string, StoreLogo> = {
   "ケンタッキーフライドチキン": logo("https://www.aeontown.co.jp/chuzai/uploads/images/resized/500x0/aeontown/000096/000096/f4e032c4.png"),
   "モスバーガー": logo("https://kosodate-s3-bucket.s3.ap-northeast-1.amazonaws.com/image/23379/YBqGQwabj99MNfyxccNMPChAcG1Nf1LqyHveyavF.jpg"),
   "バーガーキング": logo("https://livedoor.blogimg.jp/imotakonannkinn/imgs/a/2/a2f89171.jpg"),
+  "ミスタードーナツ": logo(
+    "https://www.donki.com/shared/img//store/st_tenant/8213/2022050316515543141.jpg",
+  ),
   "すき家": logo("https://tokicco.net/wp-content/uploads/2023/04/TSK_logo_2024-16.png"),
   "吉野家": logo("https://shopping.c.yimg.jp/lib/gifteeegift/250606-giftee_logo.jpg"),
   "松屋・松のや": logo("https://cdn.freebiesupply.com/logos/thumbs/2x/matsuya-foods-logo.png"),
@@ -203,6 +206,46 @@ export const STORE_LOGOS: Record<string, StoreLogo> = {
   "ゲオ": logo("https://images.microcms-assets.io/assets/127e63d8119e4b3a83e33a1f3692938a/1b4095eda02d48ceb6047362bea3f060/case_geo.png"),
   "BOOKOFF": logo("https://livedoor.blogimg.jp/rock1963roll/imgs/c/9/c9998e86.jpg"),
   "おたからや": logo("https://risemall.jp/wp-content/uploads/2024/03/otakaraya.png"),
+  // Commercial-facility tenants added by the 2026-12-13 tenant-list
+  // sweep whose facility page has no logo image; found by 「店名 ロゴ」
+  // search and visually verified (storefront photos and other brands
+  // rejected: ドンク→DUNKIN', ABstore, クイックカットBB, シャツプラザ).
+  "H&M": logo("https://unimo-chiharadai.com/wp-content/uploads/2025/11/hm.jpg"),
+  "JINS": logo("https://www.termina.info/files/store/50_1.jpg"),
+  "カルディコーヒーファーム": logo("https://nowkore.net/wp-content/uploads/2023/04/kal.jpg"),
+  "タワーレコード": logo("https://opa-cms-production.s3.ap-northeast-1.amazonaws.com/shop/6902_logo_b5dc2d64c3c83ea52e7db27a90b552e92de165c1_thumb.jpg"),
+  "築地銀だこ": logo("https://www.gindaco.com/ogp.png"),
+  "サンマルクカフェ": logo("https://mitsui-shopping-park.com/resize/1000_1000/lalaport/ebina/shopguide/1056582/image1.jpg"),
+  "タリーズコーヒー": logo("https://thumbnail.image.rakuten.co.jp/@0_mall/tullyscoffee-official/logo/logo1.jpg"),
+  "島村楽器": logo("https://www.ati-koriyama.net/cms/wp-content/uploads/2025/03/shimamura_logo_2.jpg"),
+  "靴下屋": logo("https://mitsui-shopping-park.com/lalat-kawaguchi/shopguide/3019928/image1.jpg"),
+  "niko and...": logo("https://fashion-coccinelle.com/wp-content/uploads/2020/06/2020-06-15_21h09_02.png"),
+  "ラフィネ": logo("https://konohamall.com/files/shop/115/shop_logo.png"),
+  "鎌倉パスタ": logo("https://mitsui-shopping-park.com/resize/720_720/lalaport/numazu/shopguide/1376159/image1.jpg"),
+  "串家物語": logo("https://mitsui-shopping-park.com/resize/1000_1000/divercity-tokyo/shopguide/2078814/image1.png"),
+  "創作オムライス・洋食 ポムの樹": logo("https://opa-cms-production.s3.ap-northeast-1.amazonaws.com/shop/1215_logo_2fcb9a56fde5a0cc7fc9e47f73aff15aa52bc5b8_thumb.jpg"),
+  "こども写真城 スタジオアリス": logo("https://scouter.oidema-jp.com/wp-content/uploads/2026/05/stock-thumbnails/stock-logo-2305-%E3%82%B9%E3%82%BF%E3%82%B8%E3%82%AA%E3%82%A2%E3%83%AA%E3%82%B9-1024x538.webp"),
+  "SUPER SPORTS XEBIO": logo("https://www.utsunomiya-marathon.com/wp-content/uploads/2024/09/%E3%82%BC%E3%83%93%E3%82%AA%E3%82%B9%E3%83%9D%E3%83%BC%E3%83%84%E3%82%A8%E3%82%AF%E3%82%B9%E3%83%97%E3%83%AC%E3%82%B9_page-0001.jpg"),
+  "coen": logo("https://cdn.informaconnect.com/platform/files/public/cspdn/main/articles/coen_logo_2018.jpg"),
+  "BREEZE": logo("https://logodix.com/logo/1837738.jpg"),
+  "MARY QUANT": logo("https://shop.d-kintetsu.co.jp/contents/siblings/ran/img_logo/maryquant_logo.jpg"),
+  "ストーンマーケット": logo("https://image-cdn.aeonmall.jp/uploads/4c7f7404-7964-4811-a476-18bb55f5d88a.png"),
+  "しゃぶ菜": logo("https://image-cdn.aeonmall.jp/uploads/73b31024-36ba-438a-a6ea-8397805f6953.jpg"),
+  "近江ちゃんぽん亭": logo("https://dreamfoods.co.jp/wp/wp-content/uploads/2025/02/logo-1.png"),
+  "アース ミュージック＆エコロジー": logo("https://mitsui-shopping-park.com/lalaport/numazu/shopguide/1376205/image1_2.jpg"),
+  "一刻魁堂": logo("https://jafnavi.jp/images/2311/ph00188906.jpg"),
+  // Chains added by the 2026-12-13 watchlist rebuild (chain / OSM /
+  // flyer routes); 「店名 ロゴ」 search, visually verified.
+  "食鮮館タイヨー": logo("https://jp.review.visa.com/dam/VCOM/regional/ap/japan/homepage/images/pay-with-visa/contactless/contactless-syokusenkan-logo-800x450.jpg"),
+  "クスリのアオキ": logo("https://lp.hubble-docs.com/wp-content/uploads/2023/03/103_kusuri-aoki.jpg"),
+  "ジョイフル": logo("https://imgproxy.jobtalk.jp/company_logo/4029/4029.jpg"),
+  "リンガーハット": logo("https://ngs-kenjinkai.com/wp-content/uploads/2023/03/RingerHut-1024x299.jpg"),
+  "ジョリーパスタ": logo("https://up.gc-img.net/post_img/2021/02/XYjFjEcGhEt95J1_gWCEi_21.jpeg"),
+  "あかのれん": logo("https://www.aeontown.co.jp/chuzai/uploads/images/resized/500x0/aeontown/000115/000115/7c1bdaa8.png"),
+  "シュープラザ": logo("https://www.chiyodagrp.co.jp/shoeplaza/images/shoeplaza_ogp_base.png"),
+  "セカンドストリート": logo("https://ginzaparis.com/wp/wp-content/uploads/2026/01/2ndstreet.jpg"),
+  "THREEPPY": logo("https://girls-award.com/wp-content/themes/2026ss/images/info/brand/THREEPPY.png"),
+  "サン・ヴェルジェ": logo("https://sunverger.com/wp/wp-content/uploads/2022/04/cta_sunverger.jpg"),
 };
 
 /**

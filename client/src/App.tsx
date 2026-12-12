@@ -1466,7 +1466,7 @@ paint: { "line-color": "#e0311e", "line-width": 2 },
 const STORE_LABEL_MIN_ZOOM = 14;
 
 function storeLabelOverlay(
-pinned: Array<Candidate & { lat: number; lng: number }>,
+pinned: Array<{ store: string; lat: number; lng: number }>,
 dark: boolean,
 ) {
 return [
@@ -1533,6 +1533,90 @@ function centerMarkerHtml(label: string): string {
 return `<div title="${escapeHtmlAttr(label)}" style="width:36px;height:36px;transform:translateY(18px);display:flex;align-items:center;justify-content:center;cursor:pointer"><div style="width:30px;height:30px;border-radius:50%;background:rgba(224,49,30,0.18);border:3px solid #e0311e;display:flex;align-items:center;justify-content:center"><div style="width:14px;height:14px;border-radius:50%;background:#e0311e;border:3px solid #ffffff;box-shadow:0 1px 4px rgba(0,0,0,0.5)"></div></div></div>`;
 }
 
+// Mall tenants share the facility coordinates, so their pins stack
+// into one invisible pile. Stores at the same or nearby coordinates
+// (within about 60m) form one cluster marker showing the count;
+// tapping it spreads the member pins in rings around the facility
+// point and lists the tenants, so every store stays reachable.
+// Store-name labels keep appearing only after zooming in, and only
+// for pins that are actually separate on the map.
+type PinnedCandidate = Candidate & { lat: number; lng: number };
+type PinGroup = {
+key: string;
+lat: number;
+lng: number;
+members: PinnedCandidate[];
+};
+
+function groupPinned(pinned: PinnedCandidate[]): PinGroup[] {
+const groups: PinGroup[] = [];
+for (const candidate of pinned) {
+const group = groups.find((entry) => {
+const dLat = (entry.lat - candidate.lat) * 111320;
+const dLng =
+(entry.lng - candidate.lng) *
+111320 *
+Math.cos((candidate.lat * Math.PI) / 180);
+return dLat * dLat + dLng * dLng <= 60 * 60;
+});
+if (group) {
+group.members.push(candidate);
+} else {
+groups.push({
+key: `${candidate.lat.toFixed(5)},${candidate.lng.toFixed(5)}`,
+lat: candidate.lat,
+lng: candidate.lng,
+members: [candidate],
+});
+}
+}
+return groups;
+}
+
+function clusterMarkerHtml(
+count: number,
+label: string,
+selected: boolean,
+): string {
+const size = count >= 50 ? 44 : count >= 10 ? 38 : 32;
+return `<div title="${escapeHtmlAttr(label)}" style="width:48px;height:48px;transform:translateY(24px);display:flex;align-items:center;justify-content:center;cursor:pointer"><div style="width:${size}px;height:${size}px;border-radius:50%;background:${selected ? "#1d4ed8" : "#0064e0"};border:3px solid #ffffff;box-shadow:0 1px 5px rgba(0,0,0,0.5);display:flex;align-items:center;justify-content:center;color:#ffffff;font-size:15px;font-weight:700;line-height:1">${count}</div></div>`;
+}
+
+/** Ring positions around a cluster point, one per member. */
+function spreadPositions(
+group: PinGroup,
+): Array<{ candidate: PinnedCandidate; lat: number; lng: number }> {
+const positions: Array<{
+candidate: PinnedCandidate;
+lat: number;
+lng: number;
+}> = [];
+let index = 0;
+let ring = 1;
+while (index < group.members.length) {
+const radiusM = 110 * ring;
+const capacity = Math.max(6, Math.floor((2 * Math.PI * radiusM) / 95));
+const inRing = Math.min(capacity, group.members.length - index);
+for (let i = 0; i < inRing; i += 1) {
+const candidate = group.members[index];
+if (!candidate) break;
+const angle = (i / inRing) * Math.PI * 2 + ring * 0.35;
+const dLat = (Math.cos(angle) * radiusM) / 111320;
+const dLng =
+(Math.sin(angle) * radiusM) /
+(111320 * Math.cos((group.lat * Math.PI) / 180));
+positions.push({
+candidate,
+lat: group.lat + dLat,
+lng: group.lng + dLng,
+});
+index += 1;
+}
+ring += 1;
+}
+return positions;
+}
+
 function CandidateThumbnail({ candidate }: { candidate: Candidate }) {
 const [failed, setFailed] = useState(false);
 if (candidate.imageUrl && !failed) {
@@ -1573,6 +1657,7 @@ queryFn: () => api.getCandidateMap({}),
 });
 const [genre, setGenre] = useState<string>("all");
 const [selectedStore, setSelectedStore] = useState<string | null>(null);
+const [expandedGroupKey, setExpandedGroupKey] = useState<string | null>(null);
 const [mapUnavailable, setMapUnavailable] = useState(false);
 const [systemDark, setSystemDark] = useState(
 () =>
@@ -1617,9 +1702,75 @@ const unpinned = useMemo(
 );
 const selected =
 filtered.find((candidate) => candidate.store === selectedStore) ?? null;
+const groups = useMemo(() => groupPinned(pinned), [pinned]);
+const expandedGroup =
+groups.find(
+(group) => group.key === expandedGroupKey && group.members.length > 1,
+) ?? null;
+const mapPlaces = useMemo(() => {
+const places: Array<{
+label: string;
+lat: number;
+lng: number;
+kind: "store" | "cluster";
+store: string | null;
+groupKey: string;
+count: number;
+}> = [];
+for (const group of groups) {
+if (group.members.length === 1) {
+const only = group.members[0];
+if (only) {
+places.push({
+label: only.store,
+lat: only.lat,
+lng: only.lng,
+kind: "store",
+store: only.store,
+groupKey: group.key,
+count: 1,
+});
+}
+} else if (expandedGroup && group.key === expandedGroup.key) {
+for (const position of spreadPositions(group)) {
+places.push({
+label: position.candidate.store,
+lat: position.lat,
+lng: position.lng,
+kind: "store",
+store: position.candidate.store,
+groupKey: group.key,
+count: 1,
+});
+}
+} else {
+places.push({
+label: `この場所のお店${group.members.length}件（タップで分かれて表示）`,
+lat: group.lat,
+lng: group.lng,
+kind: "cluster",
+store: null,
+groupKey: group.key,
+count: group.members.length,
+});
+}
+}
+return places;
+}, [groups, expandedGroup]);
 const selectedIndex = selected
-? pinned.findIndex((candidate) => candidate.store === selected.store)
+? mapPlaces.findIndex((place) => place.store === selected.store)
 : -1;
+const labelPoints = useMemo(
+() =>
+mapPlaces
+.filter((place) => place.kind === "store")
+.map((place) => ({
+store: place.label,
+lat: place.lat,
+lng: place.lng,
+})),
+[mapPlaces],
+);
 
 const centerLat = data?.centerLat ?? null;
 const centerLng = data?.centerLng ?? null;
@@ -1629,10 +1780,10 @@ const overlays = useMemo(
 centerLat !== null && centerLng !== null
 ? [
 ...circleOverlay(centerLat, centerLng, radiusKm),
-...storeLabelOverlay(pinned, dark),
+...storeLabelOverlay(labelPoints, dark),
 ]
 : [],
-[centerLat, centerLng, radiusKm, pinned, dark],
+[centerLat, centerLng, radiusKm, labelPoints, dark],
 );
 const zoom =
 centerLat !== null
@@ -1709,6 +1860,7 @@ value={genre}
 onChange={(event) => {
 setGenre(event.target.value);
 setSelectedStore(null);
+setExpandedGroupKey(null);
 }}
 className="min-h-11 min-w-0 flex-1 rounded-[var(--radius)] border border-[var(--border-strong)] bg-[var(--surface)] px-3 py-1 text-base leading-[1.5] text-[var(--text)]"
 >
@@ -1781,10 +1933,10 @@ className="mt-1 block text-sm leading-[1.5] text-[var(--dim)] underline"
 <div className="mt-3 overflow-hidden rounded-[var(--radius)] border border-[var(--border)]">
 <MapViewer
 places={[
-...pinned.map((candidate) => ({
-label: candidate.store,
-lat: candidate.lat,
-lng: candidate.lng,
+...mapPlaces.map((place) => ({
+label: place.label,
+lat: place.lat,
+lng: place.lng,
 })),
 {
 label: `${data.candidatePlace ?? data.place}（中心）`,
@@ -1792,23 +1944,33 @@ lat: centerLat,
 lng: centerLng,
 },
 ]}
-marker={(place, index, selected) =>
-index === pinned.length
-? centerMarkerHtml(place.label)
-: pinMarkerHtml(place.label, selected)
+marker={(place, index, selected) => {
+if (index === mapPlaces.length) return centerMarkerHtml(place.label);
+const entry = mapPlaces[index];
+if (entry && entry.kind === "cluster") {
+return clusterMarkerHtml(entry.count, place.label, selected);
 }
+return pinMarkerHtml(place.label, selected);
+}}
 overlays={overlays}
 baseStyle={dark ? "dark" : "light"}
 center={{ lat: centerLat, lng: centerLng }}
 zoom={zoom}
 selectedIndex={selectedIndex >= 0 ? selectedIndex : null}
-onSelectPlace={(index) =>
-setSelectedStore(
-index === null || index >= pinned.length
-? null
-: (pinned[index]?.store ?? null),
-)
+onSelectPlace={(index) => {
+if (index === null || index >= mapPlaces.length) {
+setSelectedStore(null);
+return;
 }
+const entry = mapPlaces[index];
+if (!entry) return;
+if (entry.kind === "cluster") {
+setExpandedGroupKey(entry.groupKey);
+setSelectedStore(null);
+} else {
+setSelectedStore(entry.store);
+}
+}}
 onUnavailable={() => setMapUnavailable(true)}
 className="h-[26rem] w-full"
 />
@@ -1817,8 +1979,46 @@ className="h-[26rem] w-full"
 {centerLat !== null && centerLng !== null && !mapUnavailable && (
 <p className="mt-1 text-sm leading-[1.5] text-[var(--dim)]">
 赤い点が中心の{data.candidatePlace ?? data.place}
-です。店名は、地図を拡大すると表示されます。
+です。数字の丸は、同じ場所にあるお店のまとまりです。タップすると
+分かれて表示されます。店名は、地図を拡大すると表示されます。
 </p>
+)}
+{expandedGroup && !mapUnavailable && (
+<div className="mt-3 rounded-[var(--radius)] bg-[var(--surface-alt)] px-3 py-2">
+<div className="flex items-center gap-2">
+<p className="min-w-0 flex-1 text-base font-bold leading-[1.5]">
+この場所のお店{expandedGroup.members.length}件
+</p>
+<button
+type="button"
+onClick={() => setExpandedGroupKey(null)}
+className="min-h-11 shrink-0 rounded-[var(--radius)] border border-[var(--border-strong)] px-3 text-sm font-bold leading-[1.5]"
+>
+まとめる
+</button>
+</div>
+<p className="text-sm leading-[1.5] text-[var(--dim)]">
+ピンは見分けやすいよう周りに広げて表示しています。お店をタップすると詳細が出ます。
+</p>
+<ul className="mt-1 divide-y divide-[var(--border)]">
+{expandedGroup.members.map((candidate) => (
+<li key={candidate.store}>
+<button
+type="button"
+aria-label={`お店を選ぶ：${candidate.store}`}
+onClick={() => setSelectedStore(candidate.store)}
+className="flex min-h-11 w-full items-center gap-2 py-1 text-left"
+>
+<CandidateThumbnail candidate={candidate} />
+<span className="min-w-0 flex-1 break-words text-base leading-[1.5]">
+{candidate.store}
+</span>
+<Badge variant="secondary">{candidate.genre}</Badge>
+</button>
+</li>
+))}
+</ul>
+</div>
 )}
 
 {selected && (
