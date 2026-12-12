@@ -17,7 +17,7 @@ z,
 type ActionsModule,
 type Ctx,
 } from "@hatch/space-sdk";
-import { asc, desc, eq } from "drizzle-orm";
+import { and, asc, desc, eq } from "drizzle-orm";
 import type { BatchItem } from "drizzle-orm/batch";
 import * as schema from "./schema";
 import { INITIAL_EDITION } from "./initialEdition";
@@ -128,6 +128,7 @@ tutorialDone: z.boolean(),
 
 const editionSchema = z.object({
 dateLabel: z.string(),
+dateIso: z.string(),
 place: z.string(),
 radiusKm: z.number().int(),
 items: z.array(
@@ -195,6 +196,31 @@ const rows = await db
 .from(schema.excludedStores)
 .orderBy(asc(schema.excludedStores.id));
 return rows.map((row) => row.store);
+}
+
+const pinnedItemSchema = z.object({
+category: z.enum(["sale", "event", "new_store", "map"]),
+store: z.string(),
+title: z.string(),
+});
+
+/**
+ * Items pinned to the top of their tab （ピン留め）, keyed by
+ * category + store + title so pins survive the edition being
+ * replaced by the morning refresh. Map-tab pins use category "map"
+ * and an empty title.
+ */
+async function loadPinnedItems(ctx: Ctx) {
+const db = ctx.db<typeof schema>();
+const rows = await db
+.select()
+.from(schema.pinnedItems)
+.orderBy(asc(schema.pinnedItems.id));
+return rows.map((row) => ({
+category: row.category,
+store: row.store,
+title: row.title,
+}));
 }
 
 /**
@@ -372,6 +398,7 @@ async (key) => [key, await ctx.blobs.getUrl(key)] as const,
 );
 return {
 dateLabel: edition.dateLabel,
+dateIso: edition.dateIso,
 place: edition.place,
 radiusKm: edition.radiusKm,
 items: items.map((item) => ({
@@ -688,7 +715,7 @@ return [
 "- 割引の表示に法的な制限がある分野が基準に合って候補に入る場合は、公式に公表されている企画だけを対象にし、誇大な表現をしない。確認できない割引は載せない。",
 "- 洗い出しの記録：経路ごとに、使った検索ワードと確認した件数を saveCandidates の searchLog に [{keyword, checkedCount}] の形で候補リストと一緒に保存する。経路1はチェーンごとに「チェーン名 市区町村名」をワードとし、checkedCount はそのチェーンで確認した店舗数（圏外含む。0件なら0）。経路2は「OpenStreetMap Overpass 半径○km」をワードとし、checkedCount は取得した店の総数。経路3は施設ごとに「施設名 テナント一覧」（checkedCount はテナント総数）と、「トクバイ 市区町村名 掲載店舗」「Shufoo 市区町村名 掲載店舗」（checkedCount は掲載店舗数）。経路ごとの取得件数（候補に加えた件数）と検証結果は notes に書く。記録がない経路は実行していないものとして扱い、記録がない洗い出しは完了とみなさない。毎朝の差分確認で追加検索をした場合は、getCandidates で返る searchLog にそのワードと件数を加え（同じワードは新しい件数で置き換え）、保存し直す。",
 "- チェーン一覧は監視対象の上限にしない。一覧にない店でも、経路2・3で見つかり、チェーン判定を通れば候補に入れ、そのチェーン名を一覧に足す。",
-"- 前日の一覧にあった店は、翌日も必ず確認する（まず getEdition で前日の一覧を見る）。前日にあって今日載せない項目は、企画が終了したのか確認漏れなのかを区別し、漏れなら載せ直す。終了したものは、その理由を記録する。前日のチェーン店が候補リストにない場合は漏れとして扱う。前日の項目が個人経営のセール・イベントや公共施設のイベントだった場合は、基準変更で対象外になったものとして載せず、その理由を記録する（確認漏れとは区別する）。個人経営の新店は、オープンから1週間程度の間は前日分から引き継いで確認する。",
+"- 前日の一覧にあった店は、翌日も必ず確認する（まず getEdition で前日の一覧を見る）。前日にあって今日載せない項目は、企画が終了したのか確認漏れなのかを区別し、漏れなら載せ直す。終了したものは、その理由を記録する。前日のチェーン店が候補リストにない場合は漏れとして扱う。前日の項目が個人経営のセール・イベントや公共施設のイベントだった場合は、基準変更で対象外になったものとして載せず、その理由を記録する（確認漏れとは区別する）。新店は、オープン日から1ヶ月間は前日分から引き継いで確認し、新店タブに載せ続ける（オープン前は予告、オープン後1ヶ月を過ぎたら載せない）。",
 "- 場所と半径が変わっても、同じ方法でその地域の候補を洗い出す。特定の地域の店名を前提にしない。",
 "- 確認した店と、載せなかった理由（割引率不足、圏外、根拠リンクなし、企画なし等）を記録し、replaceEdition の notes に、業種ごとの確認済み候補と除外理由の要約を入れる。公式Xの確認結果（確認したチェーン数、基準を満たす企画があったチェーン、企画なしのチェーン数、公式アカウントが確認できなかったチェーン）も notes に入れる。",
 "- 漏れが見つかったら、その店名を足して済ませず、洗い出しの経路や業種の分け方のどこで落ちたかを見直し、経路・業種を直して再び洗い出し、候補リストへ反映する。見直した内容は notes に書く。",
@@ -707,7 +734,7 @@ return [
 "2. 店舗・施設層：圏内の大型商業施設・スーパー・ホームセンター・家電・衣料・ドラッグストア等の公式お知らせとチラシ（トクバイ等）を確認する。洗い出した候補のスーパー・衣料・生活用品店は、すべて公式お知らせとチラシを確認し、その店舗のセール・割引企画を見る。週替わり価格の衣料チェーン（例：ユニクロの期間限定価格、GUのアプリ会員様特別価格）は金曜〜木曜の週替わりなので、通常価格と限定価格から割引率を計算し、25%以上の代表品目があれば載せる。他の衣料チェーンも同じ形で確認する。",
 "3. 飲食層：圏内の飲食チェーン店（全国チェーンとローカルチェーン）。公式プレスリリース、キャンペーンページ、公式Xアカウントのクーポン・キャンペーン投稿で確認する（飲食チェーンは公式X限定クーポンが多いため、公式Xの確認を省略しない）。個人経営の飲食店のセール・イベントは確認対象にしない（新店だけ5で拾う）。定例日（例：丸亀製麺「釜揚げうどんの日」毎月1日半額）は当日と前日に必ず確認し、前日分はセールカテゴリに予告（isPreview=true）として入れる。",
 "4. 閉店チェック：チェーン店について、商業施設のお知らせ欄の閉店情報、地元メディアの閉店記事、ウェブ検索で閉店・閉店セールを確認する。個人経営の閉店・閉店セールは載せない。閉店日が未来のものはセールカテゴリに予告（isPreview=true）として入れ、detailに閉店日を書く。",
-"5. 新店チェック：チェーン店と個人経営の両方について、商業施設のオープン・リニューアル欄、地元メディアの新店記事、ウェブ検索で新規・リニューアル・移転オープンを確認する。個人経営のオープン記念セールは新店として扱う範囲で載せる。オープン日が未来のものは新店カテゴリに予告（isPreview=true）として入れ、detailにオープン日を書く。オープン後は新店としてオープンから1週間程度載せる。",
+"5. 新店チェック：チェーン店と個人経営の両方について、商業施設のオープン・リニューアル欄、地元メディアの新店記事、ウェブ検索で新規・リニューアル・移転オープンを確認する。個人経営のオープン記念セールは新店として扱う範囲で載せる。新店の表示期間は、オープン前は予告（isPreview=true）として新店カテゴリに入れ、オープン日から1ヶ月間、新店タブに表示する。オープン後1ヶ月を過ぎたら表示しない（載せない）。detailの先頭にオープン日を必ず書く。",
 "6. その他ジャンル：自治体・キャッシュレス還元、デリバリーアプリ（Uber Eats・出前館等）、娯楽、美容・サロン、リユース・買取、クリーニング、フィットネス・入浴施設のチェーン店の割引・入会キャンペーンを公式発表で確認する。自治体・キャッシュレス還元は、圏内のチェーン店で使えるものだけ載せる。ガソリンスタンドは業種として洗い出した候補について、給油割引・クーポン・ポイント企画を公式発表で確認する（特定の店名に固定しない。セールの割引率25%以上の基準はそのまま適用し、ガソリン価格そのものの相場は載せない）。",
 "7. リリース横断：PR TIMES等を「半額」「クーポン祭り」「キャンペーン」等で横断検索し、圏内に店舗があるチェーン事業者の発表を拾う。あわせて「公式X クーポン」「X限定クーポン」等で横断検索し、監視リストのチェーンの公式Xクーポン・キャンペーンの拾い漏れを探す（見つけたものは公式アカウントの投稿か、公式ページ・報道で裏が取れるものだけ載せる）。個人経営の発表は、新店のものだけ拾う。最後にウェブ検索で拾い漏れを探す。",
 "",
@@ -912,12 +939,13 @@ return { added: fresh.length };
 export const Actions = {
 getEdition: defineAction({
 description:
-"Returns the saved place/radius settings, the latest daily deals edition gathered for its stated condition, the stores removed with リストから外す, and the refresh status.",
+"Returns the saved place/radius settings, the latest daily deals edition gathered for its stated condition, the stores removed with リストから外す, the items pinned to the top of their tab （ピン留め, keyed by category + store + title), and the refresh status.",
 request: z.object({}),
 response: z.object({
 settings: settingsSchema,
 edition: editionSchema.nullable(),
 excludedStores: z.array(z.string()),
+pinnedItems: z.array(pinnedItemSchema),
 status: refreshStatusSchema,
 }),
 async handler(ctx) {
@@ -925,6 +953,7 @@ return {
 settings: await loadSettings(ctx),
 edition: await loadEdition(ctx),
 excludedStores: await loadExcludedStores(ctx),
+pinnedItems: await loadPinnedItems(ctx),
 status: await refreshStatus(ctx, REFRESH_KEY),
 };
 },
@@ -1249,6 +1278,48 @@ return { store: args.store, excludedStores: await loadExcludedStores(ctx) };
 },
 }),
 
+setPinned: defineAction({
+description:
+"Pins an item to the top of its tab （ピン留め, pinned: true) or unpins it (pinned: false, returning it to its original position). The pin is keyed by category + store + title (pass the item's title exactly as stored; for a map-tab store use category \"map\" and an empty title), so it survives the morning refresh replacing the edition: the same store and content stay pinned at the top.",
+request: z.object({
+category: z.enum(["sale", "event", "new_store", "map"]),
+store: z.string().trim().min(1).max(200),
+title: z.string().max(500),
+pinned: z.boolean(),
+}),
+response: z.object({
+pinnedItems: z.array(pinnedItemSchema),
+pinnedStores: z.array(z.string()),
+}),
+async handler(ctx, args) {
+const db = ctx.db<typeof schema>();
+if (args.pinned) {
+await db
+.insert(schema.pinnedItems)
+.values({ category: args.category, store: args.store, title: args.title })
+.onConflictDoNothing();
+} else {
+await db
+.delete(schema.pinnedItems)
+.where(
+and(
+eq(schema.pinnedItems.category, args.category),
+eq(schema.pinnedItems.store, args.store),
+eq(schema.pinnedItems.title, args.title),
+),
+);
+}
+ctx.invalidateQueries();
+const pinnedItems = await loadPinnedItems(ctx);
+return {
+pinnedItems,
+pinnedStores: pinnedItems
+.filter((item) => item.category === "map")
+.map((item) => item.store),
+};
+},
+}),
+
 regenerateMapFallback: defineAction({
 description:
 "Rebuilds the stored static fallback map image (center, radius circle, pins for the watch list excluding stores removed with リストから外す) and returns whether an image is stored. The client calls this in the background after リストから外す / 戻す / a radius change, so those taps return immediately instead of waiting for the external static-map fetch.",
@@ -1476,6 +1547,7 @@ candidateRadiusKm: z.number().int().nullable(),
 centerLat: z.number().nullable(),
 centerLng: z.number().nullable(),
 fallbackImageUrl: z.string().nullable(),
+pinnedStores: z.array(z.string()),
 searchLog: searchLogSchema,
 candidates: z.array(
 z.object({
@@ -1512,6 +1584,9 @@ centerLng: meta?.centerLng ?? null,
 fallbackImageUrl: meta?.fallbackImageBlobKey
 ? await ctx.blobs.getUrl(meta.fallbackImageBlobKey)
 : null,
+pinnedStores: (await loadPinnedItems(ctx))
+.filter((item) => item.category === "map")
+.map((item) => item.store),
 searchLog: parseSearchLog(meta?.searchLog),
 candidates: visible.map((row) => ({
 store: row.store,

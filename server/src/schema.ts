@@ -70,6 +70,26 @@ export const excludedStores = sqliteTable("excluded_stores", {
     .$defaultFn(() => new Date()),
 });
 
+/**
+ * Items pinned to the top of their tab with ピン留め (right flick).
+ * Keyed by category + store + title (title is "" for map-tab stores),
+ * so a pin survives the morning refresh replacing the whole edition:
+ * when the same store and content appear again, the item stays pinned
+ * at the top. Unpinning deletes the row and the item returns to its
+ * original position.
+ */
+export const pinnedItems = sqliteTable("pinned_items", {
+  id: integer("id").primaryKey({ autoIncrement: true }),
+  category: text("category", {
+    enum: ["sale", "event", "new_store", "map"],
+  }).notNull(),
+  store: text("store").notNull(),
+  title: text("title").notNull().default(""),
+  createdAt: integer("created_at", { mode: "timestamp_ms" })
+    .notNull()
+    .$defaultFn(() => new Date()),
+});
+
 /** Single row (id = 1): condition and date of the last full candidate enumeration. */
 export const candidateMeta = sqliteTable("candidate_meta", {
   id: integer("id").primaryKey(),

@@ -85,6 +85,13 @@
       "when": 1797089051764,
       "tag": "0012_candidate_search_log",
       "breakpoints": true
+    },
+    {
+      "idx": 12,
+      "version": "6",
+      "when": 1797094385573,
+      "tag": "0013_pinned_items",
+      "breakpoints": true
     }
   ]
 }
