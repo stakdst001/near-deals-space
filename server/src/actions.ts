@@ -243,16 +243,30 @@ return db
  * On any failure the stored image is cleared rather than left stale, so
  * an excluded store never stays visible in the fallback.
  */
-async function refreshMapFallback(ctx: Ctx): Promise<boolean> {
+/**
+ * Drops the stored static fallback image without regenerating it.
+ * Cheap (one row update), so actions the user taps （リストから外す /
+ * 戻す / 半径変更） call this and return at once; the client then asks
+ * regenerateMapFallback to rebuild the image in the background.
+ * Clearing first guarantees a removed store (or the old radius) never
+ * stays visible in the fallback while the rebuild runs.
+ */
+async function clearMapFallback(ctx: Ctx): Promise<void> {
 const db = ctx.db<typeof schema>();
 const meta = await loadCandidateMeta(ctx);
-const clear = async () => {
 if (meta?.fallbackImageBlobKey) {
 await db
 .update(schema.candidateMeta)
 .set({ fallbackImageBlobKey: null })
 .where(eq(schema.candidateMeta.id, 1));
 }
+}
+
+async function refreshMapFallback(ctx: Ctx): Promise<boolean> {
+const db = ctx.db<typeof schema>();
+const meta = await loadCandidateMeta(ctx);
+const clear = async () => {
+await clearMapFallback(ctx);
 return false;
 };
 if (!meta || meta.centerLat === null || meta.centerLng === null) {
@@ -349,12 +363,13 @@ const allItems = await db
 .orderBy(asc(schema.dealItems.sortOrder));
 const excluded = await loadExcludedStores(ctx);
 const items = allItems.filter((item) => !isExcludedStore(item.store, excluded));
-const blobUrls = new Map<string, string>();
-for (const item of items) {
-if (item.imageBlobKey && !blobUrls.has(item.imageBlobKey)) {
-blobUrls.set(item.imageBlobKey, await ctx.blobs.getUrl(item.imageBlobKey));
-}
-}
+const blobUrls = new Map<string, string>(
+await Promise.all(
+[...new Set(items.map((item) => item.imageBlobKey).filter((key): key is string => key !== null))].map(
+async (key) => [key, await ctx.blobs.getUrl(key)] as const,
+),
+),
+);
 return {
 dateLabel: edition.dateLabel,
 place: edition.place,
@@ -941,7 +956,10 @@ radiusKm: args.radiusKm,
 tutorialDone: current.tutorialDone,
 });
 if (args.radiusKm !== current.radiusKm) {
-await refreshMapFallback(ctx);
+// Do not rebuild the static map image here: fetching it took
+// seconds and blocked the save. Clear it; the client rebuilds
+// it in the background via regenerateMapFallback.
+await clearMapFallback(ctx);
 }
 ctx.invalidateQueries();
 return saved;
@@ -1205,7 +1223,11 @@ await db
 .insert(schema.excludedStores)
 .values({ store: args.store })
 .onConflictDoNothing();
-await refreshMapFallback(ctx);
+// Rebuilding the static map image here (an external fetch) made
+// リストから外す take about five seconds. Clear the stale image
+// and return at once; the client rebuilds it in the background
+// via regenerateMapFallback.
+await clearMapFallback(ctx);
 ctx.invalidateQueries();
 return { store: args.store, excludedStores: await loadExcludedStores(ctx) };
 },
@@ -1221,9 +1243,21 @@ const db = ctx.db<typeof schema>();
 await db
 .delete(schema.excludedStores)
 .where(eq(schema.excludedStores.store, args.store));
-await refreshMapFallback(ctx);
+await clearMapFallback(ctx);
 ctx.invalidateQueries();
 return { store: args.store, excludedStores: await loadExcludedStores(ctx) };
+},
+}),
+
+regenerateMapFallback: defineAction({
+description:
+"Rebuilds the stored static fallback map image (center, radius circle, pins for the watch list excluding stores removed with リストから外す) and returns whether an image is stored. The client calls this in the background after リストから外す / 戻す / a radius change, so those taps return immediately instead of waiting for the external static-map fetch.",
+request: z.object({}),
+response: z.object({ fallback: z.boolean() }),
+async handler(ctx) {
+const fallback = await refreshMapFallback(ctx);
+ctx.invalidateQueries();
+return { fallback };
 },
 }),
 
@@ -1461,12 +1495,13 @@ const meta = await loadCandidateMeta(ctx);
 const excluded = await loadExcludedStores(ctx);
 const rows = await loadCandidateRows(ctx);
 const visible = rows.filter((row) => !isExcludedStore(row.store, excluded));
-const blobUrls = new Map<string, string>();
-for (const row of visible) {
-if (row.imageBlobKey && !blobUrls.has(row.imageBlobKey)) {
-blobUrls.set(row.imageBlobKey, await ctx.blobs.getUrl(row.imageBlobKey));
-}
-}
+const blobUrls = new Map<string, string>(
+await Promise.all(
+[...new Set(visible.map((row) => row.imageBlobKey).filter((key): key is string => key !== null))].map(
+async (key) => [key, await ctx.blobs.getUrl(key)] as const,
+),
+),
+);
 return {
 place: settings.place,
 radiusKm: settings.radiusKm,

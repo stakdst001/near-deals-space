@@ -1,4 +1,12 @@
-import { useEffect, useMemo, useRef, useState, type ChangeEvent } from "react";
+import {
+useEffect,
+useMemo,
+useRef,
+useState,
+type ChangeEvent,
+type ReactNode,
+type RefObject,
+} from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { SafeAreaTopScrim } from "@hatch/space-sdk/client";
 import { MapViewer } from "@hatch/space-sdk/map";
@@ -31,6 +39,21 @@ type Category = Item["category"];
 type CandidateMapData = ApiResponse<typeof api, "getCandidateMap">;
 type Candidate = CandidateMapData["candidates"][number];
 type ThemeMode = "light" | "dark" | "system";
+
+// Same exclusion rule as the server: exact store name, or a chain name
+// followed by a separator also covers its branches. Used for the
+// optimistic update so the row disappears the moment リストから外す
+// is tapped, before the server answers.
+function isExcludedStoreName(store: string, excludedName: string): boolean {
+return (
+store === excludedName ||
+store.startsWith(`${excludedName} `) ||
+store.startsWith(`${excludedName}　`) ||
+store.startsWith(`${excludedName}（`) ||
+store.startsWith(`${excludedName}/`) ||
+store.startsWith(`${excludedName}／`)
+);
+}
 
 const CATEGORIES: Array<{ key: Category; label: string }> = [
 { key: "sale", label: "セール" },
@@ -445,9 +468,54 @@ queryClient.invalidateQueries({ queryKey: ["edition"] });
 queryClient.invalidateQueries({ queryKey: ["candidate-map"] });
 };
 
+// The static fallback map image is rebuilt in the background after
+// リストから外す / 戻す / a radius change: the server only clears the
+// stale image and returns at once (rebuilding it inline took about
+// five seconds and blocked the tap). Calls are debounced and
+// coalesced so removing several stores in a row rebuilds once, from
+// the final excluded list.
+const fallbackTimer = useRef<number | null>(null);
+const fallbackRunning = useRef(false);
+const fallbackQueued = useRef(false);
+const scheduleFallbackRegen = () => {
+if (fallbackRunning.current) {
+fallbackQueued.current = true;
+return;
+}
+if (fallbackTimer.current !== null) {
+window.clearTimeout(fallbackTimer.current);
+}
+fallbackTimer.current = window.setTimeout(() => {
+fallbackTimer.current = null;
+fallbackRunning.current = true;
+api
+.regenerateMapFallback({})
+.catch(() => undefined)
+.finally(() => {
+fallbackRunning.current = false;
+queryClient.invalidateQueries({ queryKey: ["candidate-map"] });
+if (fallbackQueued.current) {
+fallbackQueued.current = false;
+scheduleFallbackRegen();
+}
+});
+}, 600);
+};
+useEffect(
+() => () => {
+if (fallbackTimer.current !== null) {
+window.clearTimeout(fallbackTimer.current);
+}
+},
+[],
+);
+
 const updateSettings = useMutation({
 mutationFn: (args: { place: string; radiusKm: number }) => api.updateSettings(args),
-onSuccess: () => setNotice("場所と距離を保存しました。"),
+onSuccess: () => {
+setNotice("場所と距離を保存しました。");
+scheduleFallbackRegen();
+},
 onError: (error) => setNotice(error instanceof Error ? error.message : "保存できませんでした。"),
 onSettled: invalidate,
 });
@@ -464,23 +532,99 @@ onSettled: invalidate,
 
 const excludeStore = useMutation({
 mutationFn: (store: string) => api.excludeStore({ store }),
-onSuccess: (result) => {
+// Optimistic: the item, the map pin/list row, and the footer entry
+// update on tap; the server answer only confirms (or rolls back).
+onMutate: async (store) => {
+await Promise.all([
+queryClient.cancelQueries({ queryKey: ["edition"] }),
+queryClient.cancelQueries({ queryKey: ["candidate-map"] }),
+]);
+const prevEdition = queryClient.getQueryData<EditionData>(["edition"]);
+const prevMap = queryClient.getQueryData<CandidateMapData>(["candidate-map"]);
+queryClient.setQueryData<EditionData>(["edition"], (prev) =>
+prev
+? {
+...prev,
+excludedStores: prev.excludedStores.includes(store)
+? prev.excludedStores
+: [...prev.excludedStores, store],
+edition: prev.edition
+? {
+...prev.edition,
+items: prev.edition.items.filter(
+(item) => !isExcludedStoreName(item.store, store),
+),
+}
+: null,
+}
+: prev,
+);
+queryClient.setQueryData<CandidateMapData>(["candidate-map"], (prev) =>
+prev
+? {
+...prev,
+// The stored static image still shows the removed pin.
+fallbackImageUrl: null,
+candidates: prev.candidates.filter(
+(candidate) => !isExcludedStoreName(candidate.store, store),
+),
+}
+: prev,
+);
 setOpenItemId(null);
-setUndoStore(result.store);
+setUndoStore(store);
+return { prevEdition, prevMap };
 },
-onError: (error) =>
-setNotice(error instanceof Error ? error.message : "リストから外せませんでした。"),
+onSuccess: () => scheduleFallbackRegen(),
+onError: (error, store, context) => {
+if (context?.prevEdition) {
+queryClient.setQueryData(["edition"], context.prevEdition);
+}
+if (context?.prevMap) {
+queryClient.setQueryData(["candidate-map"], context.prevMap);
+}
+setUndoStore((current) => (current === store ? null : current));
+setNotice(error instanceof Error ? error.message : "リストから外せませんでした。");
+},
 onSettled: invalidate,
 });
 
 const restoreStore = useMutation({
 mutationFn: (store: string) => api.restoreStore({ store }),
-onSuccess: (result) => {
-setUndoStore((current) => (current === result.store ? null : current));
-setNotice(`「${result.store}」を戻しました。`);
+onMutate: async (store) => {
+await Promise.all([
+queryClient.cancelQueries({ queryKey: ["edition"] }),
+queryClient.cancelQueries({ queryKey: ["candidate-map"] }),
+]);
+const prevEdition = queryClient.getQueryData<EditionData>(["edition"]);
+const prevMap = queryClient.getQueryData<CandidateMapData>(["candidate-map"]);
+queryClient.setQueryData<EditionData>(["edition"], (prev) =>
+prev
+? {
+...prev,
+excludedStores: prev.excludedStores.filter((name) => name !== store),
+}
+: prev,
+);
+queryClient.setQueryData<CandidateMapData>(["candidate-map"], (prev) =>
+prev ? { ...prev, fallbackImageUrl: null } : prev,
+);
+setUndoStore((current) => (current === store ? null : current));
+return { prevEdition, prevMap };
 },
-onError: (error) =>
-setNotice(error instanceof Error ? error.message : "戻せませんでした。"),
+onSuccess: (result) => {
+setNotice(`「${result.store}」を戻しました。`);
+scheduleFallbackRegen();
+},
+onError: (error, _store, context) => {
+if (context?.prevEdition) {
+queryClient.setQueryData(["edition"], context.prevEdition);
+}
+if (context?.prevMap) {
+queryClient.setQueryData(["candidate-map"], context.prevMap);
+}
+setNotice(error instanceof Error ? error.message : "戻せませんでした。");
+},
 onSettled: invalidate,
 });
 
@@ -606,7 +750,9 @@ className="inline-flex min-h-11 shrink-0 items-center justify-center whitespace-
 </div>
 </div>
 </header>
-<div className="relative mx-auto w-full max-w-3xl px-4 pb-10">
+<div
+className={`relative mx-auto w-full max-w-3xl px-4 ${undoStore ? "pb-32" : "pb-10"}`}
+>
 {notice && (
 <p role="status" className="mt-3 text-sm leading-[1.5]">
 {notice}
@@ -657,7 +803,7 @@ setShowMap(false);
 <CandidateMap
 themeMode={ui.themeMode}
 onExclude={(store) => excludeStore.mutate(store)}
-excludePending={excludeStore.isPending}
+onFallbackMissing={scheduleFallbackRegen}
 />
 )}
 {data && !showMap && !edition && (
@@ -727,6 +873,43 @@ setFailedImages((prev) => new Set(prev).add(item.id))
 </>
 )}
 </main>
+
+{/* Footer, shown under every tab (map included): the stores removed
+with リストから外す, same contents as 設定の「リストから外した
+お店」, each restorable from here. */}
+{data && (
+<footer aria-label="リストから外したお店" className="mt-8">
+<h2 className="text-base font-bold leading-[1.5]">
+リストから外したお店（{data.excludedStores.length}件）
+</h2>
+{data.excludedStores.length === 0 ? (
+<p className="mt-1 text-base leading-[1.7] text-[var(--dim)]">
+リストから外したお店はありません。項目を左にフリックして「リストから外す」を押すと、ここに入ります。「地図」タブの一覧でも同じフリックで外せます。
+</p>
+) : (
+<ul className="mt-1 divide-y divide-[var(--border)] border-y border-[var(--border)]">
+{data.excludedStores.map((store) => (
+<li
+key={store}
+className="flex min-h-11 items-center gap-2 px-1 py-1"
+>
+<span className="min-w-0 flex-1 break-words text-base leading-[1.5]">
+{store}
+</span>
+<Button
+variant="outline"
+size="sm"
+aria-label={`${store}をリストに戻す`}
+onClick={() => restoreStore.mutate(store)}
+>
+戻す
+</Button>
+</li>
+))}
+</ul>
+)}
+</footer>
+)}
 </div>
 
 {undoStore && (
@@ -797,20 +980,25 @@ completeTutorial.mutate({ place: "磐田駅", radiusKm: 5 });
 
 const SWIPE_BUTTON_WIDTH = 112;
 
-function SwipeRow({
-item,
+// Shared swipe-to-reveal row: flicking left (or ArrowLeft) reveals the
+// red リストから外す button. Used by the deal cards and by the map
+// tab's watch-list rows so both tabs look and behave the same.
+function SwipeReveal({
+rowId,
+store,
 open,
 onOpenChange,
 onExclude,
-failed,
-onFail,
+mainControlRef,
+children,
 }: {
-item: Item;
+rowId: string | number;
+store: string;
 open: boolean;
 onOpenChange: (open: boolean) => void;
 onExclude: (store: string) => void;
-failed: boolean;
-onFail: () => void;
+mainControlRef: RefObject<HTMLElement | null>;
+children: ReactNode;
 }) {
 const contentRef = useRef<HTMLDivElement>(null);
 const buttonRef = useRef<HTMLButtonElement>(null);
@@ -832,44 +1020,11 @@ moved: number;
 samples: Array<{ t: number; offset: number }>;
 } | null>(null);
 const suppressClick = useRef(false);
-const linkRef = useRef<HTMLAnchorElement>(null);
 const keyboardOpen = useRef(false);
 // The red button is only in the DOM while the row is revealing/open, so
 // there is no invisible control when closed. Keyboard users open the
 // row with ArrowLeft on the item link, then Tab to the button.
 const [revealed, setRevealed] = useState(open);
-const [copyState, setCopyState] = useState<"idle" | "done" | "failed">("idle");
-const copyTimer = useRef<number | null>(null);
-useEffect(
-() => () => {
-if (copyTimer.current !== null) window.clearTimeout(copyTimer.current);
-},
-[],
-);
-const copyCoupon = async () => {
-if (!item.couponCode) return;
-let ok = false;
-try {
-await navigator.clipboard.writeText(item.couponCode);
-ok = true;
-} catch {
-try {
-const area = document.createElement("textarea");
-area.value = item.couponCode;
-area.style.position = "fixed";
-area.style.opacity = "0";
-document.body.appendChild(area);
-area.select();
-ok = document.execCommand("copy");
-area.remove();
-} catch {
-ok = false;
-}
-}
-setCopyState(ok ? "done" : "failed");
-if (copyTimer.current !== null) window.clearTimeout(copyTimer.current);
-copyTimer.current = window.setTimeout(() => setCopyState("idle"), 2500);
-};
 const revealedRef = useRef(open);
 // Set when this row's own gesture flips `open`, so the effect below does
 // not restart the spring without the release velocity.
@@ -993,26 +1148,14 @@ onOpenChange(shouldOpen);
 springTo(shouldOpen ? SWIPE_BUTTON_WIDTH : 0, velocity);
 };
 
-const { period, description } = parseDetail(item.detail);
-const deal = extractDeal(item.title, description);
-const urgency = periodUrgency(item.detail);
-// Only a period ending today or tomorrow becomes a colored pill;
-// every other period is plain bold text.
-const periodClass =
-urgency === "today"
-? "inline-block max-w-full break-words rounded-full border border-[#e0311e]/50 bg-[#ffd9d2] px-3 py-0.5 text-base font-black leading-[1.5] tabular-nums text-[#8f1d12]"
-: urgency === "tomorrow"
-? "inline-block max-w-full break-words rounded-full border border-[#d9a400]/60 bg-[#ffec99] px-3 py-0.5 text-base font-black leading-[1.5] tabular-nums text-[#5c4300]"
-: "inline-block max-w-full break-words text-base font-bold leading-[1.5] tabular-nums";
-
 return (
-<li data-swipe-row={item.id} className="relative overflow-hidden">
+<li data-swipe-row={rowId} className="relative overflow-hidden">
 {revealed && (
 <button
 ref={buttonRef}
 type="button"
-aria-label={`リストから外す：${item.store}`}
-onClick={() => onExclude(item.store)}
+aria-label={`リストから外す：${store}`}
+onClick={() => onExclude(store)}
 onFocus={() => {
 if (!openRef.current) onOpenChange(true);
 }}
@@ -1020,7 +1163,7 @@ onKeyDown={(event) => {
 if (event.key === "Escape" || event.key === "ArrowRight") {
 event.preventDefault();
 onOpenChange(false);
-linkRef.current?.focus();
+mainControlRef.current?.focus();
 }
 }}
 className="absolute inset-y-0 right-0 flex items-center justify-center bg-[#c62828] px-2 text-base font-bold leading-[1.5] text-white"
@@ -1106,6 +1249,81 @@ event.stopPropagation();
 onOpenChange(false);
 }
 }}
+>
+{children}
+</div>
+</li>
+);
+}
+
+function SwipeRow({
+item,
+open,
+onOpenChange,
+onExclude,
+failed,
+onFail,
+}: {
+item: Item;
+open: boolean;
+onOpenChange: (open: boolean) => void;
+onExclude: (store: string) => void;
+failed: boolean;
+onFail: () => void;
+}) {
+const linkRef = useRef<HTMLAnchorElement>(null);
+const [copyState, setCopyState] = useState<"idle" | "done" | "failed">("idle");
+const copyTimer = useRef<number | null>(null);
+useEffect(
+() => () => {
+if (copyTimer.current !== null) window.clearTimeout(copyTimer.current);
+},
+[],
+);
+const copyCoupon = async () => {
+if (!item.couponCode) return;
+let ok = false;
+try {
+await navigator.clipboard.writeText(item.couponCode);
+ok = true;
+} catch {
+try {
+const area = document.createElement("textarea");
+area.value = item.couponCode;
+area.style.position = "fixed";
+area.style.opacity = "0";
+document.body.appendChild(area);
+area.select();
+ok = document.execCommand("copy");
+area.remove();
+} catch {
+ok = false;
+}
+}
+setCopyState(ok ? "done" : "failed");
+if (copyTimer.current !== null) window.clearTimeout(copyTimer.current);
+copyTimer.current = window.setTimeout(() => setCopyState("idle"), 2500);
+};
+const { period, description } = parseDetail(item.detail);
+const deal = extractDeal(item.title, description);
+const urgency = periodUrgency(item.detail);
+// Only a period ending today or tomorrow becomes a colored pill;
+// every other period is plain bold text.
+const periodClass =
+urgency === "today"
+? "inline-block max-w-full break-words rounded-full border border-[#e0311e]/50 bg-[#ffd9d2] px-3 py-0.5 text-base font-black leading-[1.5] tabular-nums text-[#8f1d12]"
+: urgency === "tomorrow"
+? "inline-block max-w-full break-words rounded-full border border-[#d9a400]/60 bg-[#ffec99] px-3 py-0.5 text-base font-black leading-[1.5] tabular-nums text-[#5c4300]"
+: "inline-block max-w-full break-words text-base font-bold leading-[1.5] tabular-nums";
+
+return (
+<SwipeReveal
+rowId={item.id}
+store={item.store}
+open={open}
+onOpenChange={onOpenChange}
+onExclude={onExclude}
+mainControlRef={linkRef}
 >
 <a
 ref={linkRef}
@@ -1224,8 +1442,7 @@ className="inline-flex items-center gap-1 text-sm font-bold leading-[1.5] text-[
 </button>
 </div>
 )}
-</div>
-</li>
+</SwipeReveal>
 );
 }
 
@@ -1355,7 +1572,7 @@ onRadiusChange={setRadiusKm}
 </p>
 )}
 <p className="mt-3 text-base leading-[1.7]">
-リストから外したいお店は、項目を左にフリックして「リストから外す」で消せます。「地図」タブのお店の一覧からも外せます。外したお店は設定の「リストから外したお店」から戻せます。監視しているお店（監視リスト）は「地図」タブで、場所を中心に半径の円とピンを表示します。
+リストから外したいお店は、項目を左にフリックして「リストから外す」で消せます。「地図」タブのお店の一覧でも同じフリックで外せます。外したお店は画面下の「リストから外したお店」か、設定の「リストから外したお店」から戻せます。監視しているお店（監視リスト）は「地図」タブで、場所を中心に半径の円とピンを表示します。
 </p>
 <p className="mt-3 text-base leading-[1.7]">あとから設定で変えられます。</p>
 <div className="mt-5 flex flex-col gap-2">
@@ -1638,7 +1855,7 @@ onToggle={() => toggle("excluded")}
 >
 {excludedStores.length === 0 ? (
 <p className="text-base leading-[1.7]">
-リストから外したお店はありません。項目を左にフリックするか、「地図」タブの一覧で「リストから外す」を押すと、ここに入ります。
+リストから外したお店はありません。項目を左にフリックして「リストから外す」を押すと、ここに入ります。「地図」タブの一覧でも同じフリックで外せます。
 </p>
 ) : (
 <ul className="flex flex-col">
@@ -1902,6 +2119,8 @@ ring += 1;
 return positions;
 }
 
+// Same logo size as the deal cards (ItemThumbnail), so the map tab's
+// list has the same shape as the other tabs.
 function CandidateThumbnail({ candidate }: { candidate: Candidate }) {
 const [failed, setFailed] = useState(false);
 if (candidate.imageUrl && !failed) {
@@ -1912,7 +2131,7 @@ alt={candidate.store}
 loading="lazy"
 draggable={false}
 onError={() => setFailed(true)}
-className="h-[2.75rem] w-[3.5rem] shrink-0 rounded-[var(--radius)] border border-[var(--border)] bg-white object-contain"
+className="h-[4.25rem] w-[5.25rem] shrink-0 rounded-[var(--radius)] border border-[var(--border)] bg-white object-contain"
 />
 );
 }
@@ -1920,21 +2139,89 @@ const initial = Array.from(candidate.store.trim())[0] ?? "";
 return (
 <span
 aria-hidden
-className="flex h-[2.75rem] w-[3.5rem] shrink-0 items-center justify-center rounded-[var(--radius)] border border-[var(--border)] bg-[var(--accent-soft)] text-[var(--accent)]"
+className="flex h-[4.25rem] w-[5.25rem] shrink-0 items-center justify-center rounded-[var(--radius)] border border-[var(--border)] bg-[var(--accent-soft)] text-[var(--accent)]"
 >
-<span className="text-lg font-bold leading-none">{initial}</span>
+<span className="text-2xl font-bold leading-none">{initial}</span>
 </span>
+);
+}
+
+// Watch-list row in the same shape as a deal card: logo on the left at
+// the same size, store / genre / address starting at the same left
+// edge, the 地図なし badge on the right where a deal card puts its
+// price or discount, no divider lines inside the card, and the same
+// flick-left リストから外す operation.
+function CandidateRow({
+candidate,
+selected,
+open,
+onOpenChange,
+onSelect,
+onExclude,
+}: {
+candidate: Candidate;
+selected: boolean;
+open: boolean;
+onOpenChange: (open: boolean) => void;
+onSelect: () => void;
+onExclude: (store: string) => void;
+}) {
+const buttonRef = useRef<HTMLButtonElement>(null);
+const isPinned = candidate.lat !== null && candidate.lng !== null;
+return (
+<SwipeReveal
+rowId={candidate.store}
+store={candidate.store}
+open={open}
+onOpenChange={onOpenChange}
+onExclude={onExclude}
+mainControlRef={buttonRef}
+>
+<button
+ref={buttonRef}
+type="button"
+aria-pressed={selected}
+onClick={onSelect}
+className={cn(
+"flex w-full min-w-0 items-start gap-3 px-1 py-3 text-left",
+selected && "bg-[var(--accent-soft)]",
+)}
+>
+<CandidateThumbnail candidate={candidate} />
+<span className="min-w-0 flex-1">
+<span className="block break-words text-base font-bold leading-[1.5]">
+{candidate.store}
+</span>
+<span className="mt-0.5 block break-words text-base leading-[1.5]">
+{candidate.genre}
+</span>
+{candidate.address && (
+<span className="mt-1 block break-words text-sm leading-[1.5] text-[var(--dim)]">
+{candidate.address}
+</span>
+)}
+</span>
+{!isPinned && (
+<span className="shrink-0 pt-0.5">
+<Badge>地図なし</Badge>
+</span>
+)}
+<span className="sr-only">
+左矢印キーで「リストから外す」ボタンを表示できます
+</span>
+</button>
+</SwipeReveal>
 );
 }
 
 function CandidateMap({
 themeMode,
 onExclude,
-excludePending,
+onFallbackMissing,
 }: {
 themeMode: ThemeMode;
 onExclude: (store: string) => void;
-excludePending: boolean;
+onFallbackMissing: () => void;
 }) {
 const query = useQuery({
 queryKey: ["candidate-map"],
@@ -1942,6 +2229,7 @@ queryFn: () => api.getCandidateMap({}),
 });
 const [genre, setGenre] = useState<string>("all");
 const [selectedStore, setSelectedStore] = useState<string | null>(null);
+const [openCandidateStore, setOpenCandidateStore] = useState<string | null>(null);
 const [expandedGroupKey, setExpandedGroupKey] = useState<string | null>(null);
 const [mapUnavailable, setMapUnavailable] = useState(false);
 const [systemDark, setSystemDark] = useState(
@@ -1958,6 +2246,47 @@ return () => media.removeEventListener("change", onChange);
 const dark = themeMode === "dark" || (themeMode === "system" && systemDark);
 
 const data = query.data;
+
+// If the static fallback image was cleared (リストから外す / 戻す /
+// radius change, or the page closed before the background rebuild
+// finished), ask for one rebuild. Guarded so a failed rebuild does
+// not loop; the guard resets once an image is stored again.
+const fallbackRequested = useRef(false);
+useEffect(() => {
+if (!data) return;
+if (data.fallbackImageUrl) {
+fallbackRequested.current = false;
+return;
+}
+if (
+data.centerLat !== null &&
+data.centerLng !== null &&
+!fallbackRequested.current
+) {
+fallbackRequested.current = true;
+onFallbackMissing();
+}
+}, [data, onFallbackMissing]);
+
+// Same as the deal list: tapping elsewhere or scrolling closes the
+// revealed リストから外す button.
+useEffect(() => {
+if (openCandidateStore === null) return;
+const onPointerDown = (event: PointerEvent) => {
+const target = event.target as Element | null;
+const row = target?.closest("[data-swipe-row]");
+if (!row || row.getAttribute("data-swipe-row") !== openCandidateStore) {
+setOpenCandidateStore(null);
+}
+};
+const onScroll = () => setOpenCandidateStore(null);
+document.addEventListener("pointerdown", onPointerDown);
+window.addEventListener("scroll", onScroll, { passive: true });
+return () => {
+document.removeEventListener("pointerdown", onPointerDown);
+window.removeEventListener("scroll", onScroll);
+};
+}, [openCandidateStore]);
 const candidates = useMemo(() => data?.candidates ?? [], [data]);
 const genres = useMemo(() => {
 const counts = new Map<string, number>();
@@ -2292,13 +2621,22 @@ className="min-h-11 shrink-0 rounded-[var(--radius)] border border-[var(--border
 type="button"
 aria-label={`お店を選ぶ：${candidate.store}`}
 onClick={() => setSelectedStore(candidate.store)}
-className="flex min-h-11 w-full items-center gap-2 py-1 text-left"
+className="flex min-h-11 w-full items-start gap-3 px-1 py-3 text-left"
 >
 <CandidateThumbnail candidate={candidate} />
-<span className="min-w-0 flex-1 break-words text-base leading-[1.5]">
+<span className="min-w-0 flex-1">
+<span className="block break-words text-base font-bold leading-[1.5]">
 {candidate.store}
 </span>
-<Badge variant="secondary">{candidate.genre}</Badge>
+<span className="mt-0.5 block break-words text-base leading-[1.5]">
+{candidate.genre}
+</span>
+{candidate.address && (
+<span className="mt-1 block break-words text-sm leading-[1.5] text-[var(--dim)]">
+{candidate.address}
+</span>
+)}
+</span>
 </button>
 </li>
 ))}
@@ -2307,37 +2645,49 @@ className="flex min-h-11 w-full items-center gap-2 py-1 text-left"
 )}
 
 {selected && (
-<div className="mt-3 rounded-[var(--radius)] bg-[var(--surface-alt)] px-3 py-2">
-<div className="flex items-center gap-2">
+<div className="mt-3 rounded-[var(--radius)] bg-[var(--surface-alt)] px-3 py-3">
+<div className="flex items-start gap-3">
 <CandidateThumbnail candidate={selected} />
-<p className="min-w-0 flex-1 break-words text-base font-bold leading-[1.5]">
+<div className="min-w-0 flex-1">
+<p className="break-words text-base font-bold leading-[1.5]">
 {selected.store}
 </p>
+<p className="mt-0.5 break-words text-base leading-[1.5]">
+{selected.genre}
+</p>
+{selected.address && (
+<p className="mt-1 break-words text-sm leading-[1.5] text-[var(--dim)]">
+{selected.address}
+</p>
+)}
+{(selected.lat === null || selected.lng === null) && (
+<p className="mt-1">
+<Badge>地図なし</Badge>
+<span className="ml-2 text-sm font-bold leading-[1.5] text-[var(--warn-text)]">
+座標が確認できていないため地図に出ていません
+</span>
+</p>
+)}
+</div>
 <button
 type="button"
 aria-label={`リストから外す：${selected.store}`}
-disabled={excludePending}
-onClick={() => onExclude(selected.store)}
-className="min-h-11 shrink-0 rounded-[var(--radius)] border border-[var(--danger)] px-2 text-sm font-bold leading-[1.5] text-[var(--danger)] disabled:opacity-50"
+onClick={() => {
+setSelectedStore(null);
+setOpenCandidateStore(null);
+onExclude(selected.store);
+}}
+className="min-h-11 shrink-0 rounded-[var(--radius)] bg-[#c62828] px-3 text-base font-bold leading-[1.5] text-white"
 >
 リストから外す
 </button>
 </div>
-<p className="mt-0.5 flex flex-wrap items-center gap-x-2 gap-y-1 text-sm leading-[1.5] text-[var(--dim)]">
-<Badge variant="secondary">{selected.genre}</Badge>
-{selected.address && <span>{selected.address}</span>}
-{(selected.lat === null || selected.lng === null) && (
-<span className="font-bold text-[var(--warn-text)]">
-座標が確認できていないため地図に出ていません
-</span>
-)}
-</p>
 {selected.url && (
 <a
 href={selected.url}
 target="_blank"
 rel="noreferrer"
-className="mt-1 inline-flex min-h-11 items-center text-base font-bold leading-[1.5] text-[var(--link)] underline"
+className="mt-1 inline-flex min-h-11 items-center pl-[calc(5.25rem+0.75rem)] text-base font-bold leading-[1.5] text-[var(--link)] underline"
 >
 お店のページを開く
 </a>
@@ -2347,41 +2697,25 @@ className="mt-1 inline-flex min-h-11 items-center text-base font-bold leading-[1
 
 <ul className="mt-3 divide-y divide-[var(--border)] border-y border-[var(--border)]">
 {filtered.map((candidate) => {
-const isPinned = candidate.lat !== null && candidate.lng !== null;
 const isSelected = candidate.store === selectedStore;
 return (
-<li key={candidate.store} className="flex items-center gap-1">
-<button
-type="button"
-aria-pressed={isSelected}
-onClick={() => setSelectedStore(isSelected ? null : candidate.store)}
-className={cn(
-"flex min-h-11 min-w-0 flex-1 items-center gap-2 px-1 py-2 text-left",
-isSelected && "bg-[var(--accent-soft)]",
-)}
->
-<CandidateThumbnail candidate={candidate} />
-<span className="min-w-0 flex-1">
-<span className="block break-words text-base font-bold leading-[1.5]">
-{candidate.store}
-</span>
-<span className="block break-words text-sm leading-[1.5] text-[var(--dim)]">
-{candidate.genre}
-{candidate.address ? `・${candidate.address}` : ""}
-</span>
-</span>
-{!isPinned && <Badge>地図なし</Badge>}
-</button>
-<button
-type="button"
-aria-label={`リストから外す：${candidate.store}`}
-disabled={excludePending}
-onClick={() => onExclude(candidate.store)}
-className="min-h-11 shrink-0 rounded-[var(--radius)] border border-[var(--danger)] px-2 text-sm font-bold leading-[1.5] text-[var(--danger)] disabled:opacity-50"
->
-リストから外す
-</button>
-</li>
+<CandidateRow
+key={candidate.store}
+candidate={candidate}
+selected={isSelected}
+open={openCandidateStore === candidate.store}
+onOpenChange={(open) =>
+setOpenCandidateStore(open ? candidate.store : null)
+}
+onSelect={() =>
+setSelectedStore(isSelected ? null : candidate.store)
+}
+onExclude={(store) => {
+setOpenCandidateStore(null);
+if (selectedStore === store) setSelectedStore(null);
+onExclude(store);
+}}
+/>
 );
 })}
 </ul>
