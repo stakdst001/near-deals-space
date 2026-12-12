@@ -425,6 +425,33 @@ description: cleanLeftover(restDescription),
 };
 }
 
+// Every card (all tabs and the map tab's list) uses the same three
+// areas at fixed proportions of the card width — logo 20%, information
+// 48%, price/discount 26%, with 3% gaps — so the information area never
+// changes width with the length of the price, and the rows do not look
+// zigzag. The price area is always reserved, even when empty.
+const CARD_GRID_CLASS =
+"grid grid-cols-[20%_48%_26%] items-start gap-x-[3%]";
+
+// Font size that fits `text` on one line inside the price area: capped
+// in rem, and shrunk in container-query units (cqw = 1% of the price
+// area's width) when the text is long. Widths are estimated in em:
+// full-width characters count 1, digits 0.56, capitals 0.72, % 0.9.
+function fitPriceFontSize(text: string, maxRem: number): string {
+let units = 0;
+for (const char of text) {
+if (char === " ") units += 0.3;
+else if (char === "%" || char === "％") units += 0.9;
+else if (/[0-9]/.test(char)) units += 0.56;
+else if (/[A-Z]/.test(char)) units += 0.72;
+else if (char === "," || char === "." || char === "・") units += 0.3;
+else if (char.codePointAt(0)! > 0xff) units += 1;
+else units += 0.55;
+}
+const cqw = units > 0 ? 97 / units : 97;
+return `min(${maxRem}rem, ${cqw.toFixed(2)}cqw)`;
+}
+
 export function App() {
 const queryClient = useQueryClient();
 const [ui, setUi] = useState<UiSettings>(loadUiSettings);
@@ -1331,10 +1358,10 @@ href={item.url}
 target="_blank"
 rel="noreferrer"
 draggable={false}
-className={`flex min-w-0 flex-1 items-start gap-3 px-1 pt-3 ${item.couponCode ? "pb-1.5" : "pb-3"}`}
+className={`${CARD_GRID_CLASS} min-w-0 flex-1 px-1 pt-3 ${item.couponCode ? "pb-1.5" : "pb-3"}`}
 >
 <ItemThumbnail item={item} failed={failed} onFail={onFail} />
-<span className="min-w-0 flex-1">
+<span className="min-w-0">
 {/* Store / content / period / notes, all starting at the same
 left edge. The price or discount sits large on the right and is
 taken out of the content, so it is never shown twice. Empty rows
@@ -1356,7 +1383,7 @@ className={periodClass}
 {period.map((segment, index) => (
 <span
 key={index}
-className={segment.length <= 18 ? "whitespace-nowrap" : undefined}
+className={segment.length <= 14 ? "whitespace-nowrap" : undefined}
 >
 {segment}
 {index < period.length - 1 && "・"}
@@ -1379,36 +1406,36 @@ className={segment.length <= 18 ? "whitespace-nowrap" : undefined}
 </span>
 )}
 </span>
-{deal.main && (
-<span className="max-w-[8.5rem] shrink-0 pt-0.5 text-right">
+{/* Price/discount area: fixed proportion, right-aligned, always
+reserved so the information area keeps its width. Long text
+shrinks to fit on one line instead of widening the area. */}
 <span
-className="block break-words font-black leading-[1.15] tabular-nums text-[var(--danger)]"
-style={{
-fontSize:
-deal.main.length <= 6
-? "1.7rem"
-: deal.main.length <= 9
-? "1.45rem"
-: deal.main.length <= 13
-? "1.2rem"
-: "1.05rem",
-}}
+className="min-w-0 pt-0.5 text-right"
+style={{ containerType: "inline-size" }}
+>
+{deal.main && (
+<span
+className="block whitespace-nowrap font-black leading-[1.15] tabular-nums text-[var(--danger)]"
+style={{ fontSize: fitPriceFontSize(deal.main, 1.9) }}
 >
 {deal.main}
 </span>
-{deal.sub && (
-<span className="mt-0.5 block break-words text-sm font-bold leading-[1.4] tabular-nums text-[var(--dim)]">
-{deal.sub}
-</span>
 )}
+{deal.sub && (
+<span
+className="mt-0.5 block whitespace-nowrap font-bold leading-[1.4] tabular-nums text-[var(--dim)]"
+style={{ fontSize: fitPriceFontSize(deal.sub, 1) }}
+>
+{deal.sub}
 </span>
 )}
 <span className="sr-only">
 左矢印キーで「リストから外す」ボタンを表示できます
 </span>
+</span>
 </a>
 {item.couponCode && (
-<div className="pb-3 pl-[calc(5.25rem+1rem)] pr-1">
+<div className="pb-3 pl-[calc(23%+0.25rem)] pr-1">
 <button
 type="button"
 aria-label={`${item.store}のクーポンコード ${item.couponCode} をコピー`}
@@ -1463,7 +1490,7 @@ alt={item.store}
 loading="lazy"
 draggable={false}
 onError={onFail}
-className="h-[4.25rem] w-[5.25rem] shrink-0 rounded-[var(--radius)] border border-[var(--border)] bg-white object-contain"
+className="aspect-[21/17] w-full min-w-0 rounded-[var(--radius)] border border-[var(--border)] bg-white object-contain"
 />
 );
 }
@@ -1471,7 +1498,7 @@ const initial = Array.from(item.store.trim())[0] ?? "";
 return (
 <span
 aria-hidden
-className="flex h-[4.25rem] w-[5.25rem] shrink-0 items-center justify-center rounded-[var(--radius)] border border-[var(--border)] bg-[var(--accent-soft)] text-[var(--accent)]"
+className="flex aspect-[21/17] w-full min-w-0 items-center justify-center rounded-[var(--radius)] border border-[var(--border)] bg-[var(--accent-soft)] text-[var(--accent)]"
 >
 <span className="text-2xl font-bold leading-none">{initial}</span>
 </span>
@@ -2131,7 +2158,7 @@ alt={candidate.store}
 loading="lazy"
 draggable={false}
 onError={() => setFailed(true)}
-className="h-[4.25rem] w-[5.25rem] shrink-0 rounded-[var(--radius)] border border-[var(--border)] bg-white object-contain"
+className="aspect-[21/17] w-full min-w-0 rounded-[var(--radius)] border border-[var(--border)] bg-white object-contain"
 />
 );
 }
@@ -2139,7 +2166,7 @@ const initial = Array.from(candidate.store.trim())[0] ?? "";
 return (
 <span
 aria-hidden
-className="flex h-[4.25rem] w-[5.25rem] shrink-0 items-center justify-center rounded-[var(--radius)] border border-[var(--border)] bg-[var(--accent-soft)] text-[var(--accent)]"
+className="flex aspect-[21/17] w-full min-w-0 items-center justify-center rounded-[var(--radius)] border border-[var(--border)] bg-[var(--accent-soft)] text-[var(--accent)]"
 >
 <span className="text-2xl font-bold leading-none">{initial}</span>
 </span>
@@ -2183,12 +2210,13 @@ type="button"
 aria-pressed={selected}
 onClick={onSelect}
 className={cn(
-"flex w-full min-w-0 items-start gap-3 px-1 py-3 text-left",
+CARD_GRID_CLASS,
+"w-full min-w-0 px-1 py-3 text-left",
 selected && "bg-[var(--accent-soft)]",
 )}
 >
 <CandidateThumbnail candidate={candidate} />
-<span className="min-w-0 flex-1">
+<span className="min-w-0">
 <span className="block break-words text-base font-bold leading-[1.5]">
 {candidate.store}
 </span>
@@ -2201,13 +2229,13 @@ selected && "bg-[var(--accent-soft)]",
 </span>
 )}
 </span>
-{!isPinned && (
-<span className="shrink-0 pt-0.5">
-<Badge>地図なし</Badge>
-</span>
-)}
+{/* Same fixed-proportion right area as a deal card's price area,
+always reserved so the information area keeps its width. */}
+<span className="min-w-0 pt-0.5 text-right">
+{!isPinned && <Badge>地図なし</Badge>}
 <span className="sr-only">
 左矢印キーで「リストから外す」ボタンを表示できます
+</span>
 </span>
 </button>
 </SwipeReveal>
@@ -2621,10 +2649,10 @@ className="min-h-11 shrink-0 rounded-[var(--radius)] border border-[var(--border
 type="button"
 aria-label={`お店を選ぶ：${candidate.store}`}
 onClick={() => setSelectedStore(candidate.store)}
-className="flex min-h-11 w-full items-start gap-3 px-1 py-3 text-left"
+className={`${CARD_GRID_CLASS} min-h-11 w-full px-1 py-3 text-left`}
 >
 <CandidateThumbnail candidate={candidate} />
-<span className="min-w-0 flex-1">
+<span className="min-w-0">
 <span className="block break-words text-base font-bold leading-[1.5]">
 {candidate.store}
 </span>
@@ -2637,6 +2665,7 @@ className="flex min-h-11 w-full items-start gap-3 px-1 py-3 text-left"
 </span>
 )}
 </span>
+<span aria-hidden className="min-w-0" />
 </button>
 </li>
 ))}
@@ -2646,9 +2675,9 @@ className="flex min-h-11 w-full items-start gap-3 px-1 py-3 text-left"
 
 {selected && (
 <div className="mt-3 rounded-[var(--radius)] bg-[var(--surface-alt)] px-3 py-3">
-<div className="flex items-start gap-3">
+<div className={CARD_GRID_CLASS}>
 <CandidateThumbnail candidate={selected} />
-<div className="min-w-0 flex-1">
+<div className="min-w-0">
 <p className="break-words text-base font-bold leading-[1.5]">
 {selected.store}
 </p>
@@ -2677,7 +2706,7 @@ setSelectedStore(null);
 setOpenCandidateStore(null);
 onExclude(selected.store);
 }}
-className="min-h-11 shrink-0 rounded-[var(--radius)] bg-[#c62828] px-3 text-base font-bold leading-[1.5] text-white"
+className="min-h-11 w-full min-w-0 break-words rounded-[var(--radius)] bg-[#c62828] px-1 text-base font-bold leading-[1.4] text-white"
 >
 リストから外す
 </button>
@@ -2687,7 +2716,7 @@ className="min-h-11 shrink-0 rounded-[var(--radius)] bg-[#c62828] px-3 text-base
 href={selected.url}
 target="_blank"
 rel="noreferrer"
-className="mt-1 inline-flex min-h-11 items-center pl-[calc(5.25rem+0.75rem)] text-base font-bold leading-[1.5] text-[var(--link)] underline"
+className="mt-1 inline-flex min-h-11 items-center pl-[calc(23%+0.25rem)] text-base font-bold leading-[1.5] text-[var(--link)] underline"
 >
 お店のページを開く
 </a>
