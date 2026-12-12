@@ -422,7 +422,16 @@ return [
 `- 次のお店は利用者が「不要」にしたため、載せない：${excludedStores.map((name) => `「${name}」`).join("、")}。店舗名まで一致するものはもちろん、チェーン名だけが書かれている場合はそのチェーンの店舗も載せない。`,
 ]
 : []),
-"- 監視リスト：ビッグ富士、バロー、マックスバリュ、無印良品、ガソリンスタンド（業種）。選んだ場所と半径の中に店舗がある場合は、その店舗のセール・割引企画を必ず確認する（場所が変わっても、圏内に店舗があれば見る。圏内に店舗がなければ対象外）。ガソリンスタンドは給油割引・クーポン・ポイント企画が対象で、ガソリン価格の相場は載せない。割引率25%以上の基準は監視リストにもそのまま適用する。",
+"【候補リスト（監視リスト）の作り方と使い方】固定の店舗リストには頼らず、店名を1つずつ足す形にもしない。候補リストは保存して使い回し、毎朝ゼロから作り直さない。",
+"- まず getCandidates で保存済み候補リストを見る。候補が空のとき（初回）、保存済みの場所・半径が今の条件と違うとき（場所や半径が変わったとき）、前回の洗い出し日（enumeratedDateIso）から7日以上たったとき（週1回の洗い替え）は、業種ごとの洗い出しをやり直して候補リストを作り直し、saveCandidates で保存する（enumeratedDateIso は今日）。それ以外の毎朝は、保存済み候補すべてについてセール・割引・イベント・新店の有無を確認し、あわせて新店・閉店・移転の差分だけを確認して候補リストを更新し、saveCandidates で保存し直す（enumeratedDateIso は前回の洗い出し日のまま変えない）。閉店が確認できた店は候補から外す。",
+"- 洗い出しでは、選んだ場所と半径の中にある店舗・施設を業種ごとに網羅的に集める。対象は、日常的に利用し、割引やクーポン、体験で得をする業種だけにする。小売（スーパー、ドラッグストア、コンビニ、衣料・生活用品、家電、ホームセンター等）に加え、消費者向けサービス業では、飲食、美容・理容、エステ・リラクゼーション、整体・接骨、フィットネス、習い事・スクール、レジャー・映画・カラオケ・ボウリング・ゲーム、温泉・日帰り入浴、クリーニング、写真館、ペット関連、ガソリンスタンド、洗車・車検・整備、レンタル、家事代行、小規模な修理、公共・文化施設など、日常利用で割引が効くものを入れる。不動産、葬儀、結婚式場、自動車販売、大規模リフォーム、保険・金融、士業など、高額・低頻度・契約前提のものは入れない。この業種一覧は例であり上限にしない。新しい業種は、日常的に利用し割引やクーポン、体験で得をするかどうかという基準に合うかで判断する。新店・閉店情報も候補に入れる。",
+"- 割引の表示に法的な制限がある分野が基準に合って候補に入る場合は、公式に公表されている企画だけを対象にし、誇大な表現をしない。確認できない割引は載せない。",
+"- 洗い出しは複数の経路で行い、1つのリストに頼らない：地図・店舗検索（場所名＋業種で検索）、チェーン公式の店舗案内・店舗検索、商業施設のテナント一覧、チラシ集約サイト（トクバイ等）、地域メディアの新店・閉店・移転情報、自治体・公共施設のお知らせ。経路どうしで突き合わせ、1つの経路でしか出てこない店も候補に残す。",
+"- 全国チェーンは、チェーンごとに圏内に店舗があるかを確認する。主要チェーンの一覧は洗い出しの補助としてだけ使い、監視対象の上限にしない。一覧にないチェーンでも、圏内に店舗が見つかれば候補に入れる。",
+"- 前日の一覧にあった店は、翌日も必ず確認する（まず getEdition で前日の一覧を見る）。前日にあって今日載せない項目は、企画が終了したのか確認漏れなのかを区別し、漏れなら載せ直す。終了したものは、その理由を記録する。前日の店が候補リストにない場合は漏れとして扱う。",
+"- 場所と半径が変わっても、同じ方法でその地域の候補を洗い出す。特定の地域の店名を前提にしない。",
+"- 確認した店と、載せなかった理由（割引率不足、圏外、根拠リンクなし、企画なし等）を記録し、replaceEdition の notes に、業種ごとの確認済み候補と除外理由の要約を入れる。",
+"- 漏れが見つかったら、その店名を足して済ませず、洗い出しの経路や業種の分け方のどこで落ちたかを見直し、経路・業種を直して再び洗い出し、候補リストへ反映する。見直した内容は notes に書く。",
 "- 全国チェーンのキャンペーンは、圏内に実施店舗がある場合だけ載せ、店名に圏内の店舗名を付ける（例：「○○ △△店」）。",
 "- デリバリーは、中心周辺が配達エリアに入るものだけ載せる。",
 "- セールは割引率25%以上（実質25%以上含む：半額、1個買うと1個もらえる、25%以上のポイント還元、定価との比較で25%以上と計算できる値引き）のみ。割引率が確認できないもの（「特価」「セール開催中」だけのもの等）は載せない。",
@@ -432,12 +441,12 @@ return [
 "- 各項目の画像（imageUrl）は、「店名 ロゴ」で検索して取得するお店のロゴ・看板の画像にする。公式サイトのロゴを優先する。同じチェーンの項目は同じロゴでよく、店舗名がある項目はそのチェーンのロゴでよい。セールの告知画像、商品写真、料理写真、チラシ画像、看板・外観の写真は使わない。アイコンはお店のロゴで統一する。別の店・別のチェーンのロゴ、生成画像、サイト共通の汎用画像も使わない。店名が合っているか必ず確認する。どうしてもロゴが確認できない項目だけ imageUrl を省略する（店名の頭文字表示になる）。看板・外観の写真で代用しない。期限切れになる署名付きURLや一時的なCDNリンクは使わず、安定した公開URLを使う。画像はサーバーが取得して保存するので、画面が外部サイトから直接読み込むことはない。ロゴ画像の周りの白・透明の余白は、サーバーが保存時に自動で切り取ってロゴ本体が枠いっぱいに表示されるようにするので、余白の多い画像でもよいが、ロゴ本体が大きく写っている画像を優先する。形式はPNG・JPEG・WebP・GIFのいずれか。",
 "",
 "",
-"1. 本部キャンペーン層：コンビニ（セブン-イレブン、ファミリーマート、ローソン）等の公式ニュースリリース／キャンペーンページ、全国チェーン本部のキャンペーンを確認する。",
-"2. 店舗・施設層：圏内の大型商業施設・スーパー・ホームセンター・家電・衣料・ドラッグストア等の公式お知らせとチラシ（トクバイ等）を確認する。監視リストの「ビッグ富士」「バロー」「マックスバリュ」「無印良品」は、圏内に店舗がある場合は必ず公式お知らせとチラシを確認し、その店舗のセール・割引企画を見る（中心が磐田駅のときは、半径圏内のビッグ富士・バロー・マックスバリュの店舗を必ず見る。圏内に店舗がない場合は対象外）。週替わり衣料チェーン（ユニクロの期間限定価格、GUのアプリ会員様特別価格等）は金曜〜木曜の週替わりなので、通常価格と限定価格から割引率を計算し、25%以上の代表品目があれば載せる。",
+"1. 本部キャンペーン層：洗い出した候補のチェーンについて、本部の公式ニュースリリース／キャンペーンページを確認する（コンビニ等の全国チェーンを含む）。",
+"2. 店舗・施設層：圏内の大型商業施設・スーパー・ホームセンター・家電・衣料・ドラッグストア等の公式お知らせとチラシ（トクバイ等）を確認する。洗い出した候補のスーパー・衣料・生活用品店は、すべて公式お知らせとチラシを確認し、その店舗のセール・割引企画を見る。週替わり価格の衣料チェーン（例：ユニクロの期間限定価格、GUのアプリ会員様特別価格）は金曜〜木曜の週替わりなので、通常価格と限定価格から割引率を計算し、25%以上の代表品目があれば載せる。他の衣料チェーンも同じ形で確認する。",
 "3. 飲食層：圏内の飲食店（チェーン・個人店とも）。チェーンは公式プレスリリースとキャンペーンページ、個人店は地元メディア・クーポンサイト・公式告知（Xを除く）で確認する。定例日（例：丸亀製麺「釜揚げうどんの日」毎月1日半額）は当日と前日に必ず確認し、前日分はセールカテゴリに予告（isPreview=true）として入れる。",
 "4. 閉店チェック：商業施設のお知らせ欄の閉店情報、地元メディアの閉店記事、ウェブ検索で閉店・閉店セールを確認する。閉店日が未来のものはセールカテゴリに予告（isPreview=true）として入れ、detailに閉店日を書く。",
 "5. 新店チェック：商業施設のオープン・リニューアル欄、地元メディアの新店記事、ウェブ検索で新規・リニューアル・移転オープンを確認する。オープン日が未来のものは新店カテゴリに予告（isPreview=true）として入れ、detailにオープン日を書く。オープン後は新店としてオープンから1週間程度載せる。",
-"6. その他ジャンル：自治体・キャッシュレス還元、デリバリーアプリ（Uber Eats・出前館等）、娯楽、美容・サロン、リユース・買取、クリーニング、フィットネス・入浴施設の割引・入会キャンペーンを公式発表で確認する。ガソリンスタンドも監視対象の業種として、圏内の店舗の給油割引・クーポン・ポイント企画を公式発表で確認する（特定の店名に固定せず、選んだ場所と半径の中の店舗を見る。セールの割引率25%以上の基準はそのまま適用し、ガソリン価格そのものの相場は載せない）。",
+"6. その他ジャンル：自治体・キャッシュレス還元、デリバリーアプリ（Uber Eats・出前館等）、娯楽、美容・サロン、リユース・買取、クリーニング、フィットネス・入浴施設の割引・入会キャンペーンを公式発表で確認する。ガソリンスタンドは業種として洗い出した候補について、給油割引・クーポン・ポイント企画を公式発表で確認する（特定の店名に固定しない。セールの割引率25%以上の基準はそのまま適用し、ガソリン価格そのものの相場は載せない）。",
 "7. リリース横断：PR TIMES等を「半額」「クーポン祭り」「キャンペーン」等で横断検索し、圏内に店舗がある事業者の発表を拾う。最後にウェブ検索で拾い漏れを探す。",
 "",
 "",
@@ -447,7 +456,7 @@ return [
 "- 基準を満たすセールが0件の日は、セール0件のまま保存する（無理に埋めない）。",
 "",
 "",
-`- replaceEdition に dateLabel（例：「12/13（日）」）、dateIso（今日の日付 YYYY-MM-DD）、place は「${place}」、radiusKm は ${radiusKm}、notes（注記。確認した範囲や注意点を短く。なければ空配列）、items を渡す。`,
+`- replaceEdition に dateLabel（例：「12/13（日）」）、dateIso（今日の日付 YYYY-MM-DD）、place は「${place}」、radiusKm は ${radiusKm}、notes（注記。業種ごとの確認済み候補、載せなかった理由の要約、前日から消えた項目の理由、漏れを見つけて見直した経路・業種を入れる）、items を渡す。`,
 "- items の各項目は category（sale=セール / event=イベント / new_store=新店）、isPreview（予告なら true、通常は false か省略）、store（店名。圏内店舗名まで）、title（内容の要点。なければ空文字。割引率・お得表現は「50%増量」「30%OFF」「半額」のように数字・言葉のまま含める。画面でその部分が強調表示される）、detail（先頭に期間・日付を書き、「・」で区切って価格・場所などの説明を続ける1行。例：「12/2〜12/13・お値段そのまま50%増量」「発券12/8〜12/14・引換12/15〜12/21」。予告は開始日・オープン日・閉店日を先頭に書く。画面では期間が独立した行に表示される。「本日開催」「明日終了」「明日開催」「今日終了」「本日開始」に当たる場合は、その言葉を detail の最後に「・」区切りの独立した部分として含める。画面ではバッジとして表示され、本文からは取り除かれるので、説明文の中に同じ言葉を重ねて書かない）、url（根拠リンク1つ）、couponCode（クーポンコードがある企画だけ、確認できたコードそのまま。なければ省略）、imageUrl（「店名 ロゴ」で検索した店のロゴ画像URL。公式優先。セール・商品・料理・看板・外観の写真は不可。確認できなければ省略）。",
 "- 「新着」バッジはサーバーが前日の一覧（同じ店・同じ内容があるか）と比較して自動で付ける。項目に新着かどうかを書く必要はない。",
 "- 並びはセール→イベント→新店の順。各カテゴリ内は、通常の項目を終了・開催が近い順に先に並べ、予告の項目はその後ろに開始・オープン・閉店が近い順に並べる。",
@@ -635,6 +644,119 @@ await db
 .where(eq(schema.excludedStores.store, args.store));
 ctx.invalidateQueries();
 return { store: args.store, excludedStores: await loadExcludedStores(ctx) };
+},
+}),
+
+getCandidates: defineAction({
+description:
+"Returns the saved candidate store list (genre-by-genre enumeration for the saved place/radius, reused every morning) with its condition and last full-enumeration date. Empty candidates or a condition mismatch means a full enumeration is needed.",
+request: z.object({}),
+response: z.object({
+place: z.string().nullable(),
+radiusKm: z.number().int().nullable(),
+enumeratedDateIso: z.string().nullable(),
+candidates: z.array(
+z.object({
+store: z.string(),
+genre: z.string(),
+address: z.string().nullable(),
+url: z.string().nullable(),
+}),
+),
+}),
+async handler(ctx) {
+const db = ctx.db<typeof schema>();
+const metaRows = await db
+.select()
+.from(schema.candidateMeta)
+.where(eq(schema.candidateMeta.id, 1))
+.limit(1);
+const meta = metaRows[0];
+const rows = await db
+.select()
+.from(schema.candidateStores)
+.orderBy(asc(schema.candidateStores.sortOrder));
+return {
+place: meta?.place ?? null,
+radiusKm: meta?.radiusKm ?? null,
+enumeratedDateIso: meta?.enumeratedDateIso ?? null,
+candidates: rows.map((row) => ({
+store: row.store,
+genre: row.genre,
+address: row.address,
+url: row.url,
+})),
+};
+},
+}),
+
+saveCandidates: defineAction({
+description:
+"Saves the candidate store list for the saved place/radius, replacing the previous list. Pass enumeratedDateIso as today after a full genre-by-genre enumeration (first run, condition change, or weekly rebuild), or keep the previous enumeratedDateIso for a daily diff update (new/closed/relocated only).",
+request: z.object({
+place: z.string().trim().min(1).max(100),
+radiusKm: z.number().int().min(1).max(20),
+enumeratedDateIso: z
+.string()
+.trim()
+.regex(/^\d{4}-\d{2}-\d{2}$/, "日付は YYYY-MM-DD で指定してください"),
+candidates: z
+.array(
+z.object({
+store: z.string().trim().min(1).max(200),
+genre: z.string().trim().min(1).max(100),
+address: z.string().trim().max(300).nullable().optional().default(null),
+url: z
+.string()
+.trim()
+.max(2000)
+.refine((v) => /^https?:\/\/\S+$/.test(v), {
+message: "URLはhttp/httpsのURLで指定してください",
+})
+.nullable()
+.optional()
+.default(null),
+}),
+)
+.min(1)
+.max(1000),
+}),
+response: z.object({ ok: z.boolean(), total: z.number().int() }),
+async handler(ctx, args) {
+const settings = await loadSettings(ctx);
+if (args.place !== settings.place || args.radiusKm !== settings.radiusKm) {
+throw new Error(
+`条件が保存済みの設定（${settings.place}から半径${settings.radiusKm}km）と食い違うため保存しませんでした`,
+);
+}
+const db = ctx.db<typeof schema>();
+const metaValues = {
+id: 1,
+place: args.place,
+radiusKm: args.radiusKm,
+enumeratedDateIso: args.enumeratedDateIso,
+updatedAt: new Date(),
+};
+const statements: BatchItem<"sqlite">[] = [
+db.delete(schema.candidateStores),
+db
+.insert(schema.candidateMeta)
+.values(metaValues)
+.onConflictDoUpdate({ target: schema.candidateMeta.id, set: metaValues }),
+db.insert(schema.candidateStores).values(
+args.candidates.map((candidate, index) => ({
+store: candidate.store,
+genre: candidate.genre,
+address: candidate.address ?? null,
+url: candidate.url ?? null,
+sortOrder: index,
+})),
+),
+];
+const [first, ...rest] = statements;
+if (first) await db.batch([first, ...rest]);
+ctx.invalidateQueries();
+return { ok: true, total: args.candidates.length };
 },
 }),
 
