@@ -1233,8 +1233,10 @@ const SWIPE_BUTTON_WIDTH = 112;
 type RevealSide = "exclude" | "pin";
 
 // Shared swipe-to-reveal row: flicking left (or ArrowLeft) reveals the
-// red リストから外す button on the right; flicking right (or
-// ArrowRight) reveals the blue ピン留め button on the left. Used by
+// pale-red リストから外す button on the right; flicking right (or
+// ArrowRight) reveals the pale-blue ピン留め button on the left.
+// A pinned row is marked by a blue band on the card's left edge
+// plus a pin icon by the store name, not a badge. Used by
 // the deal cards and by the map tab's watch-list rows so every tab
 // looks and behaves the same. イベント / 新店 cards pass
 // canExclude={false}: they can be pinned but never removed.
@@ -1446,7 +1448,7 @@ onOpenChange(null);
 mainControlRef.current?.focus();
 }
 }}
-className="absolute inset-y-0 right-0 flex items-center justify-center bg-[#c62828] px-2 text-base font-bold leading-[1.5] text-white"
+className="absolute inset-y-0 right-0 flex items-center justify-center bg-[#fdecea] px-2 text-base font-bold leading-[1.5] text-[#9e2b25]"
 style={{ width: SWIPE_BUTTON_WIDTH, clipPath: `inset(0 0 0 ${SWIPE_BUTTON_WIDTH}px)` }}
 >
 リストから外す
@@ -1474,7 +1476,7 @@ onOpenChange(null);
 mainControlRef.current?.focus();
 }
 }}
-className="absolute inset-y-0 left-0 flex items-center justify-center gap-1 bg-[#0031d8] px-2 text-base font-bold leading-[1.5] text-white"
+className="absolute inset-y-0 left-0 flex items-center justify-center gap-1 bg-[#e8f1fe] px-2 text-base font-bold leading-[1.5] text-[#2f4a9e]"
 style={{ width: SWIPE_BUTTON_WIDTH, clipPath: `inset(0 ${SWIPE_BUTTON_WIDTH}px 0 0)` }}
 >
 <Pin aria-hidden className="size-5 shrink-0" />
@@ -1574,6 +1576,9 @@ onOpenChange(null);
 }
 }}
 >
+{pinnedToTop && (
+<span aria-hidden className="pointer-events-none absolute inset-y-0 left-0 z-10 w-1 bg-[#7aa2f0]" />
+)}
 {children}
 </div>
 </li>
@@ -1671,10 +1676,10 @@ are skipped, so an item without notes ends at the period. */}
 {item.store}
 </span>
 {pinnedToTop && (
-<Badge variant="secondary">
-<Pin aria-hidden className="mr-0.5 size-3.5 shrink-0" />
-ピン留め中
-</Badge>
+<>
+<Pin aria-hidden className="size-4 shrink-0 text-[#2f4a9e]" />
+<span className="sr-only">ピン留め中</span>
+</>
 )}
 </span>
 {deal.title && (
@@ -2551,10 +2556,10 @@ selected && "bg-[var(--accent-soft)]",
 {candidate.store}
 </span>
 {pinnedToTop && (
-<Badge variant="secondary">
-<Pin aria-hidden className="mr-0.5 size-3.5 shrink-0" />
-ピン留め中
-</Badge>
+<>
+<Pin aria-hidden className="size-4 shrink-0 text-[#2f4a9e]" />
+<span className="sr-only">ピン留め中</span>
+</>
 )}
 </span>
 <span className="mt-0.5 block break-words text-base leading-[1.5] [overflow-wrap:anywhere]">
