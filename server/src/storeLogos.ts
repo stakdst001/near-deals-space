@@ -1,4 +1,6 @@
-// Store logos found by searching 「店名 ロゴ」 (2026-12-12).
+// Store logos found by searching 「店名 ロゴ」 (2026-12-12; candidate
+// watch-list chains added 2026-12-13, each visually verified on a
+// contact sheet; signage/storefront photos and other brands rejected).
 // Official-site logos were preferred where a fetchable raster existed
 // (キラット official site, 札幌みその operator, GU/ユニクロ/chocoZAP
 // shopping-mall shop guides, ビジョンケア キクチ tenant guide);
@@ -125,14 +127,92 @@ export const STORE_LOGOS: Record<string, StoreLogo> = {
   "OUTSIDE THE BOX": logo(
     "https://opa-cms-production.s3.ap-northeast-1.amazonaws.com/shop/2043_logo_a4db3cb667d1402221b95a074ee472b028556906_thumb.jpg",
   ),
+  "イオンタウン": logo("https://www.aeontown.co.jp/assets-common/images/ogp.png"),
+  "マックスバリュ": logo("https://www.aeontown.co.jp/chuzai/uploads/images/resized/500x0/aeontown/000074/000074/5f241214.jpg"),
+  "ユーコープ": logo("https://image.en-gage.net/image/logo/513001/logo_0000513817.jpg"),
+  "フードマーケット マム": logo("https://tsunagukai.or.jp/userfiles/images/d2d98ec1da14e99361ab2ed581c4db19.png"),
+  "ピアゴ": logo("https://image.keyaki.niftylifestyle.co.jp/property-raw-ielove/iel000227_206472/iel000227_206472_336_10007096_1.jpg"),
+  "業務スーパー": logo("https://media.aupay.wallet.auone.jp/lp/campaign/202608_iwategentei/images/cp-logo-gyomusuper.png"),
+  "遠鉄ストア": logo("https://baito.mynavi.jp/img/uploaded/b2/b8/5062934companyBrand.jpeg"),
+  "Aコープ": logo("https://play-lh.googleusercontent.com/yylzMmgEd6v6fNUQw5iaVEwnNq9-1SDWJ6KnD5lpcuoxSfBfuAriSDShixHLrPRs_XUY"),
+  "アミカ": logo("https://image.homes.jp/smallimg/image.php?file=https%3A%2F%2Fcdn-lambda-img.cloud.ielove.jp%2Fcommon%2Fimage%2Fspot%2F328f0be9%2Fspot_9005231_1_132000_132000.jpg%3Ft%3D20260823162837&width=568&height=426"),
+  "ドラッグストアコスモス": logo("https://screen.rakuten.co.jp/digitalflyer/inc/img/logo_cosmospc.png"),
+  "杏林堂薬局": logo("https://lh3.googleusercontent.com/p/AF1QipOTWlTonqx9Kp1JkSkNN7T1WIci3jRAgxZYZA_z=s1600-w800-k-no"),
+  "スギ薬局": logo("https://storage.googleapis.com/beautytree-36185.appspot.com/brand/LINE%E3%83%A1%E3%83%8B%E3%83%A5%E3%83%BC%E7%94%BB%E5%83%8F%20(9)-jhksxzda.png"),
+  "クリエイト薬局": logo("https://d2l91jtvo396gr.cloudfront.net/storeimg/brand/kmbp0043/creat_sd_logo.jpg"),
+  "マツモトキヨシ": logo("https://j-travel.net/shop_images/logo_matsumotokiyoshi.jpg"),
+  "ウエルシア薬局": logo("https://www.aeontown.co.jp/chuzai/uploads/images/resized/622x0/aeontown/000082/000082/05fb9601.gif"),
+  "カワチ薬品": logo("https://smt.docomo.ne.jp/portal/dpoint/img/999999_399028_399029.png"),
+  "ミニストップ": logo("https://livedoor.blogimg.jp/news23vip/imgs/d/d/dddc8b2c-s.png"),
+  "しまむら": logo("https://zatsuneta.com/img/10518a4_02.jpg"),
+  "西松屋": logo("https://www.dr-sc.com/nirasaki/shopguide/nishimatsuya/images/logo.png"),
+  "ワークマンプラス": logo("https://www.navita.co.jp/files/topics/119053_ext_38_0.jpg"),
+  "AOKI": logo("https://blca.jp/nav_images/NaviOutlet/25064-i-bfd857e0f4073f5cb925d1f9e79f76abf3fcb21f.jpg"),
+  "無印良品": logo("https://design-plus.storage.googleapis.com/wp-content/uploads/2026/03/24015714/20260306_062651-1-600x309.jpg"),
+  "セリア": logo("https://sapporofactory.jp/theme/sf/files/shop/172_logo.jpg"),
+  "DAISO": logo("https://howhere.jp/wp-content/uploads/2026/09/logo-2-scaled.jpg"),
+  "キャンドゥ": logo("https://www.aeontown.co.jp/chuzai/uploads/images/resized/500x0/aeontown/000096/000096/e2df7152.png"),
+  "ゴルフ5": logo("https://play-lh.googleusercontent.com/XccYQOlvwP48k6PLVwdmxTUXqjNI40Qmy4jabA5A5spyXd1fomBf5Uh9QM1aUk2VnJs=w480-h960"),
+  "ノジマ": logo("https://cdn-ak-scissors.b.st-hatena.com/image/square/ef365741a93bd0c8c42b4e92e4641edbbb9f7bb5/height=288;version=1;width=512/https%3A%2F%2Fwww.nojima.co.jp%2Fimg%2Fapp-icon-logo.png"),
+  "ヤマダ電機": logo("https://screen.rakuten.co.jp/digitalflyer/inc/img/logo_yamada.png"),
+  "エディオン": logo("https://booost-ai.com/hubfs/shiro_edi.jpg"),
+  "ケーズデンキ": logo("https://www.smart-code.jp/assets/img/shoplist/shops_logo/logo375.png"),
+  "ジャンボエンチョー": logo("https://www.quocard.com/files_thumbnail/co/individual/store/quocard/homecenter/encho.jpg/1080.jpg"),
+  "カインズ": logo("https://is3-ssl.mzstatic.com/image/thumb/Purple112/v4/17/68/6c/17686ccf-3535-45d3-a877-0c847f0a589c/AppIcon-1x_U007emarketing-0-7-0-85-220.png/512x512bb.jpg"),
+  "スーパービバホーム": logo("https://harvestwalk.com/manage/wp-content/uploads/2025/06/Super_VivaHome_logo.jpg"),
+  "DCM": logo("https://www.aeontown.co.jp/chuzai/uploads/images/resized/500x0/aeontown/000074/000074/b53abaa1.jpg"),
+  "ケンタッキーフライドチキン": logo("https://www.aeontown.co.jp/chuzai/uploads/images/resized/500x0/aeontown/000096/000096/f4e032c4.png"),
+  "モスバーガー": logo("https://kosodate-s3-bucket.s3.ap-northeast-1.amazonaws.com/image/23379/YBqGQwabj99MNfyxccNMPChAcG1Nf1LqyHveyavF.jpg"),
+  "バーガーキング": logo("https://livedoor.blogimg.jp/imotakonannkinn/imgs/a/2/a2f89171.jpg"),
+  "すき家": logo("https://tokicco.net/wp-content/uploads/2023/04/TSK_logo_2024-16.png"),
+  "吉野家": logo("https://shopping.c.yimg.jp/lib/gifteeegift/250606-giftee_logo.jpg"),
+  "松屋・松のや": logo("https://cdn.freebiesupply.com/logos/thumbs/2x/matsuya-foods-logo.png"),
+  "CoCo壱番屋": logo("https://prototype.chi-value.com/wp-content/uploads/2021/06/%E3%82%AB%E3%83%AC%E3%83%BC%E3%83%8F%E3%82%A6%E3%82%B9CoCo%E5%A3%B1%E7%95%AA%E5%B1%8B.jpg"),
+  "丸亀製麺": logo("https://pbs.twimg.com/media/FiotrzaaUAEip5G.jpg"),
+  "サイゼリヤ": logo("https://image-cdn.baitoru.com/images_job_BS/22813/saizeriya_logo.jpg"),
+  "びっくりドンキー": logo("https://issg.co.jp/wp-content/uploads/2025/11/logo-bikkuri-donkey.png"),
+  "炭焼きレストランさわやか": logo("https://img.gakujo.ne.jp/re-katsu.jp/career/manage/publication/img/recruit/00064678/recruit_fileUpload6.jpg"),
+  "焼肉きんぐ": logo("https://www.aeontown.co.jp/chuzai/uploads/images/resized/500x0/aeontown/001154/001154/d15c8929.jpg"),
+  "安楽亭": logo("https://salix-travel.com/wp-content/themes/salixtravel/assets/img/top/logo5.jpg"),
+  "和食麺処サガミ": logo("https://cdn.senkyowari.site/images/239831a1-5adf-4bf5-9dc8-2482490ad4b7.jpg"),
+  "和食さと": logo("https://site-images.hp.admin.can-ly.com/images/cms/managed/directories/9/20260121142656%E5%92%8C%E9%A3%9F%E3%81%95%E3%81%A8_OGP%E7%94%BB%E5%83%8F%20%281%29.png"),
+  "はま寿司": logo("https://j7p.jp/wp-content/uploads/2025/12/teikyo_kaitenzushi_71.jpg"),
+  "かっぱ寿司": logo("https://loco-pctr.c.yimg.jp/BgIFgYJGVIVv8u0nVJvw8Do6lT0RttpIrK4JEupfug5AOUDdK1EdiTDNrgYHWHWjvtOn2GwLbfO7ELU0SavZqfhRhQ3zm6NO7IAfymRLYOx_J5kQwNXwbpHwZ0fOr8hFmRzH-0KWhVFoWttiK2Lv-jcKeIIc5KgvsW8rZSfrDMy9iJz5_bUN_SU-3-bq0PFMpmqPkPmekyrUPgUg1NUsGA=="),
+  "五味八珍": logo("https://www.may-one.co.jp/wp-content/uploads/2026/06/6be70c5b952d60c19dd9d5e24ab9f971-1.jpg"),
+  "スターバックス": logo("https://livedoor.blogimg.jp/hatima/imgs/2/1/21f9a159-s.jpg"),
+  "コメダ珈琲店": logo("https://livedoor.blogimg.jp/aniotanews/imgs/2/2/22de70cd.jpg"),
+  "りらくる": logo("https://cdn.99play.app/uploads/cd/6b/com.riracle.mypage/images/icon.png"),
+  "asian relaxation villa": logo("https://image.en-gage.net/image/logo/429001/logo_0000429812.jpg"),
+  "藤接骨院": logo("https://yt3.googleusercontent.com/ijpKf4WDJnI6qio9G3w7I6jf6eyVBIhVr-Hv3Q2B6mrv7S5Bz4LaZc6ltG8f-x02LjjdET7_uQ=s900-c-k-c0x00ffffff-no-rj"),
+  "フィットイージー": logo("https://shops.fiteasy.jp/assets/img/lp/autumn2025/logo.png"),
+  "カーブス": logo("https://storage.ivalue.jp/897c44e0-fd24-414d-91ce-a8c80e012b27/1a15bb2119aa7cdc4300968f0b095cb3.png"),
+  "ホリデイスポーツクラブ": logo("https://www.to-sho.net/buisiness/images/hsc_logo_2013_01.png"),
+  "ホットヨガLAVA": logo("https://kasuga.acrossmall.jp/_system/wp-content/uploads/2020/09/lava_1.png"),
+  "TOHOシネマズ": logo("https://www.cinemacafe.net/imgs/zoom/808775.png"),
+  "コート・ダジュール": logo("https://pbs.twimg.com/profile_images/987173049077121024/ETNSj7G1.jpg"),
+  "namco": logo("https://www.yim.co.jp/files/shops/189200670262f35a5e4f5a1/1200x750_logo.png"),
+  "アピナ": logo("https://play-lh.googleusercontent.com/jAzUbQru6qic12DXRNSomHurWwPOtl8QDvMgoYOCjqXQGFMuyGmnYwyoB7QQTybwQbXL"),
+  "ホワイト急便": logo("https://play-lh.googleusercontent.com/XjGqHdQjsH1aiCOqHiw1c-6KzI4HjyZfaYGOw5pV7rdskXQFAPO5G0l5iThGuxugTVI"),
+  "浜松白洋舎": logo("https://h-hakuyosha.com/wp-content/uploads/2026/09/ogp-default.png"),
+  "スタジオマリオ": logo("https://s3.ap-northeast-1.amazonaws.com/images.claris-b.com/production/image/3321/8346/L9fmVKJUKFEIua2bHE7pDk4gpLlw6D2h3sw1y6ud.jpg.webp"),
+  "ビバペッツ": logo("https://couponifier.com/images/stores/store_804e5a4d0ae48418faf75e96409468cc.jpg"),
+  "ENEOS": logo("https://1000logos.net/wp-content/uploads/2022/07/Eneos-logo-500x281.jpg"),
+  "コスモ石油": logo("https://dpoint.docomo.ne.jp/enq/guide/image/top/shop_231113-05.png"),
+  "オートバックス": logo("https://d2j6dbq0eux0bg.cloudfront.net/images/39441053/3416448028.jpg"),
+  "イエローハット": logo("https://guidable-jobs.s3.amazonaws.com/uploads/company/image/2922/%E3%82%B9%E3%82%AF%E3%83%AA%E3%83%BC%E3%83%B3%E3%82%B7%E3%83%A7%E3%83%83%E3%83%88_2025-02-27_163840.png"),
+  "ゲオ": logo("https://images.microcms-assets.io/assets/127e63d8119e4b3a83e33a1f3692938a/1b4095eda02d48ceb6047362bea3f060/case_geo.png"),
+  "BOOKOFF": logo("https://livedoor.blogimg.jp/rock1963roll/imgs/c/9/c9998e86.jpg"),
+  "おたからや": logo("https://risemall.jp/wp-content/uploads/2024/03/otakaraya.png"),
 };
 
 /**
  * Logo for a store name as shown on an item. Exact match first, then
  * the longest chain-name prefix (「セブン-イレブン 磐田ジュビロード店」
  * and 「ミラフィットネス磐田鳥之瀬店」 both match their chain).
- * Short ASCII keys (GU) require a separator so unrelated names that
- * merely start with those letters never match.
+ * Short ASCII keys (GU, DCM) must not be followed by another ASCII
+ * letter or digit, so unrelated names that merely start with those
+ * letters never match; a separator or Japanese branch text is fine
+ * (「GU アピタ磐田店」, 「DCM豊田町店」).
  */
 export function logoForStore(store: string): StoreLogo | null {
   const exact = STORE_LOGOS[store];
@@ -142,7 +222,7 @@ export function logoForStore(store: string): StoreLogo | null {
     if (!store.startsWith(key)) continue;
     if (/^[A-Za-z]{1,3}$/.test(key)) {
       const next = store.charAt(key.length);
-      if (next !== " " && next !== "　" && next !== "（") continue;
+      if (/[A-Za-z0-9]/.test(next)) continue;
     }
     if (!best || key.length > best.key.length) best = { key, value };
   }

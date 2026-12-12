@@ -60,7 +60,7 @@ export const dealItems = sqliteTable("deal_items", {
   sortOrder: integer("sort_order").notNull(),
 });
 
-/** Stores the user marked 不要; their items are hidden and excluded from refreshes. */
+/** Stores the user removed with リストから外す; their items are hidden and excluded from refreshes. */
 export const excludedStores = sqliteTable("excluded_stores", {
   id: integer("id").primaryKey({ autoIncrement: true }),
   /** Store name as shown on the item (branch name included when present). */
@@ -82,6 +82,8 @@ export const candidateMeta = sqliteTable("candidate_meta", {
   centerLng: real("center_lng"),
   /** Owned static map image (all pins + radius circle) shown when the interactive map cannot run; regenerated when candidates or exclusions change. */
   fallbackImageBlobKey: text("fallback_image_blob_key"),
+  /** JSON array of {keyword, checkedCount}: every search word actually used in the last full enumeration and how many results were checked for it, kept with the candidate list so the enumeration can be verified later. Null until recorded. */
+  searchLog: text("search_log"),
   updatedAt: integer("updated_at", { mode: "timestamp_ms" })
     .notNull()
     .$defaultFn(() => new Date()),
@@ -107,5 +109,9 @@ export const candidateStores = sqliteTable("candidate_stores", {
   lng: real("lng"),
   /** Official store page or listing URL, when known. */
   url: text("url"),
+  /** Source logo URL the thumbnail was fetched from, if any. */
+  imageUrl: text("image_url"),
+  /** Owned logo bytes in ctx.blobs; null renders the initial-letter fallback. */
+  imageBlobKey: text("image_blob_key"),
   sortOrder: integer("sort_order").notNull(),
 });

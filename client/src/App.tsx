@@ -195,7 +195,10 @@ root.setAttribute("data-theme", ui.themeMode);
 }
 }, [ui]);
 
-const invalidate = () => queryClient.invalidateQueries({ queryKey: ["edition"] });
+const invalidate = () => {
+queryClient.invalidateQueries({ queryKey: ["edition"] });
+queryClient.invalidateQueries({ queryKey: ["candidate-map"] });
+};
 
 const updateSettings = useMutation({
 mutationFn: (args: { place: string; radiusKm: number }) => api.updateSettings(args),
@@ -221,7 +224,7 @@ setOpenItemId(null);
 setUndoStore(result.store);
 },
 onError: (error) =>
-setNotice(error instanceof Error ? error.message : "不要にできませんでした。"),
+setNotice(error instanceof Error ? error.message : "リストから外せませんでした。"),
 onSettled: invalidate,
 });
 
@@ -405,7 +408,13 @@ setShowMap(false);
 </TabsList>
 </div>
 )}
-{data && showMap && <CandidateMap themeMode={ui.themeMode} />}
+{data && showMap && (
+<CandidateMap
+themeMode={ui.themeMode}
+onExclude={(store) => excludeStore.mutate(store)}
+excludePending={excludeStore.isPending}
+/>
+)}
 {data && !showMap && !edition && (
 <div className="py-10">
 <p className="text-base">まだ情報がありません。毎朝の自動更新で情報が入ります。</p>
@@ -481,7 +490,7 @@ role="status"
 className="fixed inset-x-4 bottom-safe-offset-4 z-50 mx-auto flex max-w-lg items-center gap-2 rounded-xl border border-[var(--border)] bg-[var(--surface)] p-3 shadow-xl"
 >
 <p className="min-w-0 flex-1 break-words text-base font-bold leading-[1.5]">
-「{undoStore}」を不要にしました
+「{undoStore}」をリストから外しました
 </p>
 <Button
 size="sm"
@@ -747,7 +756,7 @@ return (
 <button
 ref={buttonRef}
 type="button"
-aria-label={`このお店は不要：${item.store}`}
+aria-label={`リストから外す：${item.store}`}
 onClick={() => onExclude(item.store)}
 onFocus={() => {
 if (!openRef.current) onOpenChange(true);
@@ -762,7 +771,7 @@ linkRef.current?.focus();
 className="absolute inset-y-0 right-0 flex items-center justify-center bg-[#c62828] px-2 text-base font-bold leading-[1.5] text-white"
 style={{ width: SWIPE_BUTTON_WIDTH, clipPath: `inset(0 0 0 ${SWIPE_BUTTON_WIDTH}px)` }}
 >
-このお店は不要
+リストから外す
 </button>
 )}
 <div
@@ -892,7 +901,7 @@ className={segment.length <= 18 ? "whitespace-nowrap" : undefined}
 )}
 </span>
 <span className="sr-only">
-左矢印キーで「このお店は不要」ボタンを表示できます
+左矢印キーで「リストから外す」ボタンを表示できます
 </span>
 </a>
 {item.couponCode && (
@@ -1061,7 +1070,7 @@ onRadiusChange={setRadiusKm}
 </p>
 )}
 <p className="mt-3 text-base leading-[1.7]">
-不要なお店は、項目を左にフリックして「このお店は不要」で消せます。設定の「不要にしたお店」から戻せます。監視しているお店（監視リスト）は「地図」タブで、場所を中心に半径の円とピンを表示します。
+リストから外したいお店は、項目を左にフリックして「リストから外す」で消せます。「地図」タブのお店の一覧からも外せます。外したお店は設定の「リストから外したお店」から戻せます。監視しているお店（監視リスト）は「地図」タブで、場所を中心に半径の円とピンを表示します。
 </p>
 <p className="mt-3 text-base leading-[1.7]">あとから設定で変えられます。</p>
 <div className="mt-5 flex flex-col gap-2">
@@ -1338,13 +1347,13 @@ onClick={() => fileRef.current?.click()}
 
 <DrawerRow
 icon={<Ban aria-hidden />}
-label={`不要にしたお店（${excludedStores.length}件）`}
+label={`リストから外したお店（${excludedStores.length}件）`}
 expanded={section === "excluded"}
 onToggle={() => toggle("excluded")}
 >
 {excludedStores.length === 0 ? (
 <p className="text-base leading-[1.7]">
-不要にしたお店はありません。項目を左にフリックすると「このお店は不要」が出ます。
+リストから外したお店はありません。項目を左にフリックするか、「地図」タブの一覧で「リストから外す」を押すと、ここに入ります。
 </p>
 ) : (
 <ul className="flex flex-col">
@@ -1427,14 +1436,6 @@ type: "Feature",
 properties: { kind: "circle" },
 geometry: { type: "Polygon", coordinates: [points] },
 },
-{
-type: "Feature",
-properties: { kind: "center" },
-geometry: {
-type: "Point",
-coordinates: [centerLng, centerLat],
-},
-},
 ],
 },
 layers: [
@@ -1452,16 +1453,57 @@ source: "radius-circle",
 filter: ["==", ["get", "kind"], "circle"],
 paint: { "line-color": "#e0311e", "line-width": 2 },
 },
+],
+},
+];
+}
+
+
+// Store names appear only once the map is zoomed in far enough that
+// they stop covering it (the initial view fits the whole radius,
+// around zoom 12 for 5km). Below that, pins alone are shown; the
+// symbol layer thins colliding labels when they do appear.
+const STORE_LABEL_MIN_ZOOM = 14;
+
+function storeLabelOverlay(
+pinned: Array<Candidate & { lat: number; lng: number }>,
+dark: boolean,
+) {
+return [
 {
-id: "radius-center",
-type: "circle",
-source: "radius-circle",
-filter: ["==", ["get", "kind"], "center"],
+id: "store-labels",
+data: {
+type: "FeatureCollection",
+features: pinned.map((candidate, index) => ({
+type: "Feature",
+properties: { label: candidate.store, index },
+geometry: {
+type: "Point",
+coordinates: [candidate.lng, candidate.lat],
+},
+})),
+},
+layers: [
+{
+id: "store-labels-text",
+type: "symbol",
+source: "store-labels",
+minzoom: STORE_LABEL_MIN_ZOOM,
+layout: {
+"text-field": ["get", "label"],
+"text-font": ["Optimistic-SemiBold", "NotoSans-Kurrent-Regular"],
+"text-size": 12,
+"text-anchor": "top",
+"text-offset": [0, 0.7],
+"text-max-width": 8,
+"text-allow-overlap": false,
+"text-optional": true,
+"symbol-sort-key": ["get", "index"],
+},
 paint: {
-"circle-radius": 6,
-"circle-color": "#e0311e",
-"circle-stroke-color": "#ffffff",
-"circle-stroke-width": 2,
+"text-color": dark ? "#ffffff" : "#1c2b33",
+"text-halo-color": dark ? "#1a1a1a" : "#ffffff",
+"text-halo-width": 1.75,
 },
 },
 ],
@@ -1469,7 +1511,62 @@ paint: {
 ];
 }
 
-function CandidateMap({ themeMode }: { themeMode: ThemeMode }) {
+function escapeHtmlAttr(value: string): string {
+return value
+.replace(/&/g, "&amp;")
+.replace(/</g, "&lt;")
+.replace(/>/g, "&gt;")
+.replace(/"/g, "&quot;");
+}
+
+// Pins are HTML markers so the center point can sit in the topmost
+// layer: it is the last marker, above every store pin and above the
+// store-name labels, instead of hiding under their text. The marker
+// anchor is its bottom edge, so each marker is translated down by
+// half its height to center it on its coordinates.
+function pinMarkerHtml(label: string, selected: boolean): string {
+const size = selected ? 20 : 15;
+return `<div title="${escapeHtmlAttr(label)}" style="width:28px;height:28px;transform:translateY(14px);display:flex;align-items:center;justify-content:center;cursor:pointer"><div style="width:${size}px;height:${size}px;border-radius:50%;background:${selected ? "#1d4ed8" : "#0064e0"};border:${selected ? 3 : 2}px solid #ffffff;box-shadow:0 1px 4px rgba(0,0,0,0.45)"></div></div>`;
+}
+
+function centerMarkerHtml(label: string): string {
+return `<div title="${escapeHtmlAttr(label)}" style="width:36px;height:36px;transform:translateY(18px);display:flex;align-items:center;justify-content:center;cursor:pointer"><div style="width:30px;height:30px;border-radius:50%;background:rgba(224,49,30,0.18);border:3px solid #e0311e;display:flex;align-items:center;justify-content:center"><div style="width:14px;height:14px;border-radius:50%;background:#e0311e;border:3px solid #ffffff;box-shadow:0 1px 4px rgba(0,0,0,0.5)"></div></div></div>`;
+}
+
+function CandidateThumbnail({ candidate }: { candidate: Candidate }) {
+const [failed, setFailed] = useState(false);
+if (candidate.imageUrl && !failed) {
+return (
+<img
+src={candidate.imageUrl}
+alt={candidate.store}
+loading="lazy"
+draggable={false}
+onError={() => setFailed(true)}
+className="h-[2.75rem] w-[3.5rem] shrink-0 rounded-[var(--radius)] border border-[var(--border)] bg-white object-contain"
+/>
+);
+}
+const initial = Array.from(candidate.store.trim())[0] ?? "";
+return (
+<span
+aria-hidden
+className="flex h-[2.75rem] w-[3.5rem] shrink-0 items-center justify-center rounded-[var(--radius)] border border-[var(--border)] bg-[var(--accent-soft)] text-[var(--accent)]"
+>
+<span className="text-lg font-bold leading-none">{initial}</span>
+</span>
+);
+}
+
+function CandidateMap({
+themeMode,
+onExclude,
+excludePending,
+}: {
+themeMode: ThemeMode;
+onExclude: (store: string) => void;
+excludePending: boolean;
+}) {
 const query = useQuery({
 queryKey: ["candidate-map"],
 queryFn: () => api.getCandidateMap({}),
@@ -1530,9 +1627,12 @@ const radiusKm = data?.radiusKm ?? 5;
 const overlays = useMemo(
 () =>
 centerLat !== null && centerLng !== null
-? circleOverlay(centerLat, centerLng, radiusKm)
+? [
+...circleOverlay(centerLat, centerLng, radiusKm),
+...storeLabelOverlay(pinned, dark),
+]
 : [],
-[centerLat, centerLng, radiusKm],
+[centerLat, centerLng, radiusKm, pinned, dark],
 );
 const zoom =
 centerLat !== null
@@ -1621,6 +1721,33 @@ className="min-h-11 min-w-0 flex-1 rounded-[var(--radius)] border border-[var(--
 </select>
 </div>
 
+{data.searchLog.length > 0 ? (
+<details className="mt-1">
+<summary className="flex min-h-11 cursor-pointer items-center text-base font-bold leading-[1.5]">
+洗い出しの検索ワード（{data.searchLog.length}件）
+</summary>
+<ul className="divide-y divide-[var(--border)] border-y border-[var(--border)]">
+{data.searchLog.map((entry) => (
+<li
+key={entry.keyword}
+className="flex min-h-11 items-center gap-2 px-1 py-1"
+>
+<span className="min-w-0 flex-1 break-words text-base leading-[1.5]">
+{entry.keyword}
+</span>
+<span className="shrink-0 text-sm leading-[1.5] text-[var(--dim)]">
+{entry.checkedCount}件確認
+</span>
+</li>
+))}
+</ul>
+</details>
+) : (
+<p className="mt-2 text-sm leading-[1.5] text-[var(--dim)]">
+洗い出しの検索ワードはまだ記録されていません。次回の洗い出しで記録されます。
+</p>
+)}
+
 {centerLat === null || centerLng === null ? (
 <p className="mt-3 text-base leading-[1.7]">
 中心の場所の座標が確認できていないため、地図を表示できません。下の一覧で確認してください。
@@ -1653,30 +1780,64 @@ className="mt-1 block text-sm leading-[1.5] text-[var(--dim)] underline"
 ) : (
 <div className="mt-3 overflow-hidden rounded-[var(--radius)] border border-[var(--border)]">
 <MapViewer
-places={pinned.map((candidate) => ({
+places={[
+...pinned.map((candidate) => ({
 label: candidate.store,
 lat: candidate.lat,
 lng: candidate.lng,
-}))}
+})),
+{
+label: `${data.candidatePlace ?? data.place}（中心）`,
+lat: centerLat,
+lng: centerLng,
+},
+]}
+marker={(place, index, selected) =>
+index === pinned.length
+? centerMarkerHtml(place.label)
+: pinMarkerHtml(place.label, selected)
+}
 overlays={overlays}
 baseStyle={dark ? "dark" : "light"}
 center={{ lat: centerLat, lng: centerLng }}
 zoom={zoom}
 selectedIndex={selectedIndex >= 0 ? selectedIndex : null}
 onSelectPlace={(index) =>
-setSelectedStore(index === null ? null : (pinned[index]?.store ?? null))
+setSelectedStore(
+index === null || index >= pinned.length
+? null
+: (pinned[index]?.store ?? null),
+)
 }
 onUnavailable={() => setMapUnavailable(true)}
 className="h-[26rem] w-full"
 />
 </div>
 )}
+{centerLat !== null && centerLng !== null && !mapUnavailable && (
+<p className="mt-1 text-sm leading-[1.5] text-[var(--dim)]">
+赤い点が中心の{data.candidatePlace ?? data.place}
+です。店名は、地図を拡大すると表示されます。
+</p>
+)}
 
 {selected && (
 <div className="mt-3 rounded-[var(--radius)] bg-[var(--surface-alt)] px-3 py-2">
-<p className="break-words text-base font-bold leading-[1.5]">
+<div className="flex items-center gap-2">
+<CandidateThumbnail candidate={selected} />
+<p className="min-w-0 flex-1 break-words text-base font-bold leading-[1.5]">
 {selected.store}
 </p>
+<button
+type="button"
+aria-label={`リストから外す：${selected.store}`}
+disabled={excludePending}
+onClick={() => onExclude(selected.store)}
+className="min-h-11 shrink-0 rounded-[var(--radius)] border border-[var(--danger)] px-2 text-sm font-bold leading-[1.5] text-[var(--danger)] disabled:opacity-50"
+>
+リストから外す
+</button>
+</div>
 <p className="mt-0.5 flex flex-wrap items-center gap-x-2 gap-y-1 text-sm leading-[1.5] text-[var(--dim)]">
 <Badge variant="secondary">{selected.genre}</Badge>
 {selected.address && <span>{selected.address}</span>}
@@ -1704,16 +1865,17 @@ className="mt-1 inline-flex min-h-11 items-center text-base font-bold leading-[1
 const isPinned = candidate.lat !== null && candidate.lng !== null;
 const isSelected = candidate.store === selectedStore;
 return (
-<li key={candidate.store}>
+<li key={candidate.store} className="flex items-center gap-1">
 <button
 type="button"
 aria-pressed={isSelected}
 onClick={() => setSelectedStore(isSelected ? null : candidate.store)}
 className={cn(
-"flex min-h-11 w-full items-center gap-2 px-1 py-2 text-left",
+"flex min-h-11 min-w-0 flex-1 items-center gap-2 px-1 py-2 text-left",
 isSelected && "bg-[var(--accent-soft)]",
 )}
 >
+<CandidateThumbnail candidate={candidate} />
 <span className="min-w-0 flex-1">
 <span className="block break-words text-base font-bold leading-[1.5]">
 {candidate.store}
@@ -1724,6 +1886,15 @@ isSelected && "bg-[var(--accent-soft)]",
 </span>
 </span>
 {!isPinned && <Badge>地図なし</Badge>}
+</button>
+<button
+type="button"
+aria-label={`リストから外す：${candidate.store}`}
+disabled={excludePending}
+onClick={() => onExclude(candidate.store)}
+className="min-h-11 shrink-0 rounded-[var(--radius)] border border-[var(--danger)] px-2 text-sm font-bold leading-[1.5] text-[var(--danger)] disabled:opacity-50"
+>
+リストから外す
 </button>
 </li>
 );
