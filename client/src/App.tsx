@@ -1053,7 +1053,7 @@ className="max-h-[92dvh] w-full max-w-lg overflow-y-auto rounded-xl bg-[var(--su
 >
 <h2 className="text-xl font-bold leading-[1.5]">近所のオトク情報の場所と距離</h2>
 <p className="mt-3 text-base leading-[1.7]">
-選んだ場所から選んだ半径以内のお得情報（セール・イベント・新店）を、毎朝更新して表示します。まだ始まっていない予告も、内容に合うカテゴリに「予告」バッジ付きで入ります。
+選んだ場所から選んだ半径以内のお得情報（セール・イベント・新店）を、毎朝更新して表示します。セールは割引率25%以上のものだけを載せ、公式X（旧Twitter）のクーポンやキャンペーンも含みます。まだ始まっていない予告も、内容に合うカテゴリに「予告」バッジ付きで入ります。
 </p>
 <div className="mt-4">
 <PlaceFields
