@@ -83,7 +83,9 @@ export const candidateMeta = sqliteTable("candidate_meta", {
 });
 
 /**
- * Saved candidate stores/facilities for the current place+radius,
+ * Saved candidate chain stores (including local chains; no independently
+ * owned stores or public facilities, which are new-store-only or out of
+ * scope) for the current place+radius,
  * built by genre-by-genre enumeration and reused every morning.
  * Rebuilt when the condition changes or about weekly; daily runs
  * only apply new/closed/relocated diffs.
