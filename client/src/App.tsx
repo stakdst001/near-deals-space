@@ -1,0 +1,1390 @@
+import { useEffect, useMemo, useRef, useState, type ChangeEvent } from "react";
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { SafeAreaTopScrim } from "@hatch/space-sdk/client";
+import {
+BookOpen,
+Check,
+Copy,
+Ban,
+Image as ImageIcon,
+MapPin,
+Moon,
+Settings,
+RotateCcw,
+Search,
+Type,
+X,
+} from "lucide-react";
+import { api, type ApiResponse } from "./api";
+import { Button } from "./components/ui/button";
+import { Input } from "./components/ui/input";
+import { Badge } from "./components/ui/badge";
+import { Slider } from "./components/ui/slider";
+import { Sheet } from "./components/ui/sheet";
+import { TabsList, TabsTrigger } from "./components/ui/tabs";
+import { cn } from "./lib/utils";
+
+type EditionData = ApiResponse<typeof api, "getEdition">;
+type Item = NonNullable<EditionData["edition"]>["items"][number];
+type Category = Item["category"];
+type ThemeMode = "light" | "dark" | "system";
+
+const CATEGORIES: Array<{ key: Category; label: string }> = [
+{ key: "sale", label: "セール" },
+{ key: "event", label: "イベント" },
+{ key: "new_store", label: "新店" },
+];
+
+const BADGE_WORDS = ["本日開催", "明日開催", "明日終了", "今日終了", "本日開始"];
+const STORAGE_KEY = "deals-ui-settings";
+
+interface UiSettings {
+fontPercent: number;
+themeMode: ThemeMode;
+background: string; // "none" | preset id | data URL
+}
+
+const DEFAULT_UI: UiSettings = { fontPercent: 80, themeMode: "system", background: "none" };
+
+const BACKGROUND_PRESETS: Array<{ id: string; label: string; css: string }> = [
+{ id: "blue", label: "青", css: "linear-gradient(160deg, #d9e6ff 0%, #7096f8 100%)" },
+{ id: "green", label: "緑", css: "linear-gradient(160deg, #c2e5d1 0%, #51b883 100%)" },
+{ id: "orange", label: "橙", css: "linear-gradient(160deg, #ffe0c7 0%, #ff8d44 100%)" },
+{ id: "purple", label: "紫", css: "linear-gradient(160deg, #e3d4fb 0%, #a565f8 100%)" },
+];
+
+function loadUiSettings(): UiSettings {
+try {
+const raw = localStorage.getItem(STORAGE_KEY);
+if (!raw) return DEFAULT_UI;
+const parsed = JSON.parse(raw) as Partial<UiSettings>;
+return {
+fontPercent:
+typeof parsed.fontPercent === "number"
+? Math.min(150, Math.max(50, parsed.fontPercent))
+: DEFAULT_UI.fontPercent,
+themeMode:
+parsed.themeMode === "light" || parsed.themeMode === "dark" || parsed.themeMode === "system"
+? parsed.themeMode
+: DEFAULT_UI.themeMode,
+background: typeof parsed.background === "string" ? parsed.background : "none",
+};
+} catch {
+return DEFAULT_UI;
+}
+}
+
+function badgesFor(item: Item): string[] {
+return BADGE_WORDS.filter((word) => item.detail.includes(word));
+}
+
+// detail is one line of "・"-separated segments, e.g.
+// "12/2〜12/13・お値段そのまま50%増量・明日終了". The badge words in it
+// drive the badges, so they stay in the stored
+// data; for display they are removed here (the badge already says it),
+// and the date/period segments are split out onto their own line.
+const BADGE_SEGMENT_RE =
+/(?:本日開催中|本日開催|明日開催|明日終了|今日終了|本日開始)(?:予定)?/g;
+const DATE_RE = /\d{1,4}\/\d{1,2}(?:\/\d{1,2})?|\d{1,2}月\d{1,2}日/;
+
+function isPeriodSegment(segment: string, prevWasPeriod: boolean): boolean {
+if (/^開催中/.test(segment)) return true;
+if (/^(今日|明日|明後日)(まで|から|オープン|開店|閉店)/.test(segment))
+return true;
+if (/^\d{1,2}:\d{2}/.test(segment)) return true;
+if (/^〜\d{1,2}(?:\/\d{1,2}|:\d{2}|日)/.test(segment)) return true;
+// Continuation day, e.g. the "13" in "12/12・13".
+if (prevWasPeriod && /^\d{1,2}日?$/.test(segment)) return true;
+const dateIndex = segment.search(DATE_RE);
+if (dateIndex < 0) return false;
+// The date must sit near the start, after at most a short label
+// (発券 / 引換 / クーポン利用 / 利用期限 / 〜), so a description that
+// merely mentions a date later on stays a description.
+const prefix = segment.slice(0, dateIndex);
+return prefix.length <= 8 && !/[円%％]/.test(prefix);
+}
+
+function parseDetail(detail: string): { period: string[]; description: string } {
+const period: string[] = [];
+const description: string[] = [];
+let prevWasPeriod = false;
+for (const raw of detail.split("・")) {
+const segment = raw
+.replace(BADGE_SEGMENT_RE, "")
+.replace(/^[・、。！!\s]+|[・、。！!\s]+$/g, "")
+.trim();
+if (!segment) continue;
+if (isPeriodSegment(segment, prevWasPeriod)) {
+period.push(segment);
+prevWasPeriod = true;
+} else {
+description.push(segment);
+prevWasPeriod = false;
+}
+}
+return { period, description: description.join("・") };
+}
+
+// お得さを示す数字・表現（50%増量、30%OFF、半額、3割引き、
+// 1個買うと1個もらえる、無料など）を文の中で強調する。
+// 文そのものは変えないので、数字が二重に表示されることはない。
+const DEAL_PATTERN =
+"(?:\\d+(?:\\.\\d+)?\\s*[%％](?:増量|引き|引|OFF|off|オフ|還元|割引)?|最大半額|半額|\\d+割(?:引き|引)?|\\d+個買うと\\d+個もらえる|(?:\\d+(?:か月|ヶ月|ヵ月|カ月))?無料)";
+const DEAL_SPLIT_RE = new RegExp(`(${DEAL_PATTERN})`, "g");
+const DEAL_TEST_RE = new RegExp(`^${DEAL_PATTERN}$`);
+
+function HighlightedText({ text }: { text: string }) {
+const parts = text.split(DEAL_SPLIT_RE);
+if (parts.length === 1) return <>{text}</>;
+return (
+<>
+{parts.map((part, index) =>
+DEAL_TEST_RE.test(part) ? (
+<span
+key={index}
+className="text-[1.08em] font-bold text-[var(--warn-text)]"
+>
+{part}
+</span>
+) : (
+<span key={index}>{part}</span>
+),
+)}
+</>
+);
+}
+
+export function App() {
+const queryClient = useQueryClient();
+const [ui, setUi] = useState<UiSettings>(loadUiSettings);
+const [drawerOpen, setDrawerOpen] = useState(false);
+const [drawerSection, setDrawerSection] = useState<string>("place");
+const [tutorialReopened, setTutorialReopened] = useState(false);
+const [category, setCategory] = useState<Category>("sale");
+const [keyword, setKeyword] = useState("");
+const [failedImages, setFailedImages] = useState<ReadonlySet<number>>(new Set());
+const [notice, setNotice] = useState("");
+const [openItemId, setOpenItemId] = useState<number | null>(null);
+const [undoStore, setUndoStore] = useState<string | null>(null);
+
+const query = useQuery({
+queryKey: ["edition"],
+queryFn: () => api.getEdition({}),
+refetchInterval: (q) => (q.state.data?.status.running ? 15000 : false),
+});
+const data = query.data;
+const settings = data?.settings;
+const edition = data?.edition ?? null;
+
+useEffect(() => {
+try {
+localStorage.setItem(STORAGE_KEY, JSON.stringify(ui));
+} catch {
+// Storage full (large background image): keep the in-memory setting.
+}
+const root = document.documentElement;
+root.style.setProperty("--font-scale", String(ui.fontPercent / 100));
+if (ui.themeMode === "system") {
+root.removeAttribute("data-theme");
+} else {
+root.setAttribute("data-theme", ui.themeMode);
+}
+}, [ui]);
+
+const invalidate = () => queryClient.invalidateQueries({ queryKey: ["edition"] });
+
+const updateSettings = useMutation({
+mutationFn: (args: { place: string; radiusKm: number }) => api.updateSettings(args),
+onSuccess: () => setNotice("場所と距離を保存しました。"),
+onError: (error) => setNotice(error instanceof Error ? error.message : "保存できませんでした。"),
+onSettled: invalidate,
+});
+
+const completeTutorial = useMutation({
+mutationFn: (args: { place: string; radiusKm: number }) => api.completeTutorial(args),
+onSuccess: () => {
+setTutorialReopened(false);
+setNotice("場所と距離を保存しました。");
+},
+onError: (error) => setNotice(error instanceof Error ? error.message : "保存できませんでした。"),
+onSettled: invalidate,
+});
+
+const excludeStore = useMutation({
+mutationFn: (store: string) => api.excludeStore({ store }),
+onSuccess: (result) => {
+setOpenItemId(null);
+setUndoStore(result.store);
+},
+onError: (error) =>
+setNotice(error instanceof Error ? error.message : "不要にできませんでした。"),
+onSettled: invalidate,
+});
+
+const restoreStore = useMutation({
+mutationFn: (store: string) => api.restoreStore({ store }),
+onSuccess: (result) => {
+setUndoStore((current) => (current === result.store ? null : current));
+setNotice(`「${result.store}」を戻しました。`);
+},
+onError: (error) =>
+setNotice(error instanceof Error ? error.message : "戻せませんでした。"),
+onSettled: invalidate,
+});
+
+const place = settings?.place ?? "磐田駅";
+const radiusKm = settings?.radiusKm ?? 5;
+const conditionChanged =
+edition !== null && (edition.place !== place || edition.radiusKm !== radiusKm);
+const showTutorial = Boolean(data) && (tutorialReopened || settings?.tutorialDone === false);
+
+useEffect(() => {
+setOpenItemId(null);
+}, [category, keyword]);
+
+useEffect(() => {
+if (openItemId === null) return;
+const onPointerDown = (event: PointerEvent) => {
+const target = event.target as Element | null;
+if (!target?.closest(`[data-swipe-row="${openItemId}"]`)) {
+setOpenItemId(null);
+}
+};
+document.addEventListener("pointerdown", onPointerDown);
+return () => document.removeEventListener("pointerdown", onPointerDown);
+}, [openItemId]);
+
+useEffect(() => {
+if (openItemId === null) return;
+const onScroll = () => setOpenItemId(null);
+window.addEventListener("scroll", onScroll, { passive: true });
+return () => window.removeEventListener("scroll", onScroll);
+}, [openItemId]);
+
+useEffect(() => {
+if (!undoStore) return;
+const timer = setTimeout(() => setUndoStore(null), 12000);
+return () => clearTimeout(timer);
+}, [undoStore]);
+
+const filtered = useMemo(() => {
+if (!edition) return [];
+const kw = keyword.trim().toLowerCase();
+return edition.items.filter((item) => {
+if (item.category !== category) return false;
+if (kw) {
+const haystack = `${item.store} ${item.title} ${item.detail}`.toLowerCase();
+if (!haystack.includes(kw)) return false;
+}
+return true;
+});
+}, [edition, category, keyword]);
+
+const backgroundCss =
+ui.background === "none"
+? null
+: (BACKGROUND_PRESETS.find((p) => p.id === ui.background)?.css ??
+`url("${ui.background}") center / cover no-repeat`);
+
+const openDrawer = (section: string) => {
+setDrawerSection(section);
+setDrawerOpen(true);
+};
+
+return (
+<div className="min-h-screen bg-[var(--bg)] text-[var(--text)]">
+<SafeAreaTopScrim backgroundColor="#ffd400" />
+{backgroundCss && (
+<div aria-hidden className="fixed inset-0" style={{ background: backgroundCss }}>
+<div className="absolute inset-0 bg-[var(--veil)]" />
+</div>
+)}
+{/* 案5「黄色ポップ」: カード状にせず、画面の端まで広がる黄色の帯。
+ダークモードや背景画像でも黄色地に黒文字のまま。下端は斜めに切り、
+drop-shadow で黒い縁を付ける。模様は文字の邪魔にならない濃さ。 */}
+<header className="relative bg-[#ffd400] text-[#1a1a1a] [clip-path:polygon(0_0,100%_0,100%_calc(100%-8px),0_100%)] [filter:drop-shadow(0_3px_0_#1a1a1a)]">
+<div aria-hidden className="pointer-events-none absolute inset-0 overflow-hidden">
+<span className="absolute -right-2 top-6 rotate-12 text-[5rem] font-black leading-none text-black/10">
+%
+</span>
+<span className="absolute left-[46%] top-1 h-2.5 w-2.5 rounded-full bg-white/50" />
+<span className="absolute left-[58%] top-9 h-2 w-2 rounded-full bg-[#e0311e]/25" />
+<span className="absolute left-[70%] top-3 h-3 w-3 rounded-full bg-[#0031d8]/20" />
+<span className="absolute bottom-3 left-[38%] h-2 w-2 rounded-full bg-[#e0311e]/25" />
+<span className="absolute bottom-5 left-[64%] h-2.5 w-2.5 rotate-45 bg-white/50" />
+<span className="absolute left-[82%] top-12 h-2 w-2 rotate-45 bg-[#0031d8]/20" />
+<span className="absolute bottom-2 left-[6%] h-2 w-2 rounded-full bg-white/50" />
+</div>
+<div className="relative mx-auto w-full max-w-3xl px-4 pb-5 pt-3">
+<div className="flex items-center justify-between gap-2">
+<h1 className="flex min-w-0 flex-1 flex-nowrap items-center gap-x-2 pt-1">
+<span className="whitespace-nowrap text-[clamp(1.35rem,5.5vw,2.1rem)] font-black leading-[1.25] tracking-tight">
+近所の
+<span className="text-[1.14em] text-[#e0311e] [text-shadow:2px_2px_0_#ffffff]">
+オトク
+</span>
+情報
+</span>
+{edition && (
+<span className="inline-block shrink-0 -rotate-3 whitespace-nowrap rounded-md border-2 border-[#1a1a1a] bg-white px-2 py-0 text-[clamp(0.85rem,3.8vw,1rem)] font-black leading-[1.5] shadow-[2px_2px_0_#1a1a1a]">
+{edition.dateLabel}
+</span>
+)}
+</h1>
+<button
+type="button"
+aria-label="設定を開く"
+onClick={() => openDrawer("place")}
+className="-mr-1 flex h-[44px] w-[44px] shrink-0 items-center justify-center rounded-full border-2 border-[#1a1a1a] bg-white/60 text-[#1a1a1a] shadow-[2px_2px_0_#1a1a1a] hover:bg-white [&_svg]:size-6"
+>
+<Settings aria-hidden />
+</button>
+</div>
+<div className="mt-0.5 flex flex-wrap items-center justify-between gap-x-3 gap-y-1">
+<p className="min-w-0 text-base font-bold leading-[1.5]">
+{place}から半径{radiusKm}km
+</p>
+<button
+type="button"
+onClick={() => openDrawer("place")}
+className="inline-flex min-h-11 shrink-0 items-center justify-center whitespace-nowrap rounded-full bg-[#1a1a1a] px-4 py-1.5 text-sm font-bold leading-[1.5] text-[#ffd400] hover:bg-black"
+>
+場所と距離を変更
+</button>
+</div>
+</div>
+</header>
+<div className="relative mx-auto w-full max-w-3xl px-4 pb-10">
+{notice && (
+<p role="status" className="mt-3 text-sm leading-[1.5]">
+{notice}
+</p>
+)}
+{conditionChanged && edition && (
+<p
+role="status"
+className="mt-3 rounded-[var(--radius)] bg-[var(--warn-bg)] px-3 py-2 text-base font-bold leading-[1.5] text-[var(--warn-text)]"
+>
+条件が変わりました。表示中は{edition.place}から半径{edition.radiusKm}
+kmの情報です。次回の更新で新しい条件の情報に変わります。
+</p>
+)}
+
+<main>
+{query.isPending && <p className="py-10 text-base">読み込み中…</p>}
+{query.isError && (
+<div className="py-10">
+<p className="text-base font-bold">読み込めませんでした。</p>
+<Button className="mt-3" onClick={() => query.refetch()}>
+再試行
+</Button>
+</div>
+)}
+{data && !edition && (
+<div className="py-10">
+<p className="text-base">まだ情報がありません。毎朝の自動更新で情報が入ります。</p>
+</div>
+)}
+{edition && (
+<>
+<div className="mt-4">
+<TabsList label="カテゴリ">
+{CATEGORIES.map((c) => (
+<TabsTrigger
+key={c.key}
+active={category === c.key}
+onClick={() => setCategory(c.key)}
+>
+{c.label}
+</TabsTrigger>
+))}
+</TabsList>
+<div className="mt-3">
+<div className="relative w-full">
+<Search
+aria-hidden
+className="pointer-events-none absolute left-3 top-1/2 size-5 -translate-y-1/2 text-[var(--dim)]"
+/>
+<Input
+aria-label="店名・内容で検索"
+placeholder="店名・内容で検索"
+value={keyword}
+onChange={(event) => setKeyword(event.target.value)}
+className="pl-10"
+/>
+</div>
+</div>
+</div>
+
+{filtered.length === 0 ? (
+<div className="py-10">
+<p className="text-base">
+{CATEGORIES.find((c) => c.key === category)?.label ?? ""}
+の中で、条件に合う項目がありません。
+</p>
+{keyword.trim() && (
+<Button
+variant="outline"
+className="mt-3"
+onClick={() => setKeyword("")}
+>
+絞り込みを解除
+</Button>
+)}
+</div>
+) : (
+CATEGORIES.filter((c) => category === c.key).map((c) => {
+const items = filtered;
+return (
+<section key={c.key} aria-label={c.label} className="mt-3">
+<ul className="divide-y divide-[var(--border)] border-y border-[var(--border)]">
+{items.map((item) => (
+<SwipeRow
+key={item.id}
+item={item}
+open={openItemId === item.id}
+onOpenChange={(open) => setOpenItemId(open ? item.id : null)}
+onExclude={(store) => excludeStore.mutate(store)}
+failed={failedImages.has(item.id)}
+onFail={() =>
+setFailedImages((prev) => new Set(prev).add(item.id))
+}
+/>
+))}
+</ul>
+</section>
+);
+})
+)}
+
+</>
+)}
+</main>
+</div>
+
+{undoStore && (
+<div
+role="status"
+className="fixed inset-x-4 bottom-safe-offset-4 z-50 mx-auto flex max-w-lg items-center gap-2 rounded-xl border border-[var(--border)] bg-[var(--surface)] p-3 shadow-xl"
+>
+<p className="min-w-0 flex-1 break-words text-base font-bold leading-[1.5]">
+「{undoStore}」を不要にしました
+</p>
+<Button
+size="sm"
+disabled={restoreStore.isPending}
+onClick={() => restoreStore.mutate(undoStore)}
+>
+取り消し
+</Button>
+<Button
+variant="ghost"
+size="icon"
+aria-label="閉じる"
+onClick={() => setUndoStore(null)}
+>
+<X aria-hidden />
+</Button>
+</div>
+)}
+
+<SettingsDrawer
+open={drawerOpen}
+onOpenChange={setDrawerOpen}
+section={drawerSection}
+onSectionChange={setDrawerSection}
+ui={ui}
+onUiChange={setUi}
+place={place}
+radiusKm={radiusKm}
+onSavePlace={(p, r) => updateSettings.mutate({ place: p, radiusKm: r })}
+savingPlace={updateSettings.isPending}
+onReopenTutorial={() => {
+setDrawerOpen(false);
+setTutorialReopened(true);
+}}
+onNotice={setNotice}
+excludedStores={data?.excludedStores ?? []}
+onRestoreStore={(store) => restoreStore.mutate(store)}
+/>
+
+{showTutorial && settings && (
+<Tutorial
+initialPlace={tutorialReopened ? place : "磐田駅"}
+initialRadiusKm={tutorialReopened ? radiusKm : 5}
+reopened={tutorialReopened}
+saving={completeTutorial.isPending}
+onStart={(p, r) => completeTutorial.mutate({ place: p, radiusKm: r })}
+onSkip={() => {
+if (tutorialReopened) {
+setTutorialReopened(false);
+} else {
+completeTutorial.mutate({ place: "磐田駅", radiusKm: 5 });
+}
+}}
+/>
+)}
+</div>
+);
+}
+
+const SWIPE_BUTTON_WIDTH = 112;
+
+function SwipeRow({
+item,
+open,
+onOpenChange,
+onExclude,
+failed,
+onFail,
+}: {
+item: Item;
+open: boolean;
+onOpenChange: (open: boolean) => void;
+onExclude: (store: string) => void;
+failed: boolean;
+onFail: () => void;
+}) {
+const contentRef = useRef<HTMLDivElement>(null);
+const buttonRef = useRef<HTMLButtonElement>(null);
+// Current reveal amount in px (0 = closed, SWIPE_BUTTON_WIDTH = open).
+// Kept in a ref and written straight to the DOM so the card tracks the
+// finger 1:1 with no React re-render in between.
+const offsetRef = useRef(open ? SWIPE_BUTTON_WIDTH : 0);
+const openRef = useRef(open);
+openRef.current = open;
+const frameRef = useRef<number | null>(null);
+const gesture = useRef<{
+pointerId: number;
+startX: number;
+startY: number;
+startOffset: number;
+locked: boolean;
+dead: boolean;
+moved: number;
+samples: Array<{ t: number; offset: number }>;
+} | null>(null);
+const suppressClick = useRef(false);
+const linkRef = useRef<HTMLAnchorElement>(null);
+const keyboardOpen = useRef(false);
+// The red button is only in the DOM while the row is revealing/open, so
+// there is no invisible control when closed. Keyboard users open the
+// row with ArrowLeft on the item link, then Tab to the button.
+const [revealed, setRevealed] = useState(open);
+const [copyState, setCopyState] = useState<"idle" | "done" | "failed">("idle");
+const copyTimer = useRef<number | null>(null);
+useEffect(
+() => () => {
+if (copyTimer.current !== null) window.clearTimeout(copyTimer.current);
+},
+[],
+);
+const copyCoupon = async () => {
+if (!item.couponCode) return;
+let ok = false;
+try {
+await navigator.clipboard.writeText(item.couponCode);
+ok = true;
+} catch {
+try {
+const area = document.createElement("textarea");
+area.value = item.couponCode;
+area.style.position = "fixed";
+area.style.opacity = "0";
+document.body.appendChild(area);
+area.select();
+ok = document.execCommand("copy");
+area.remove();
+} catch {
+ok = false;
+}
+}
+setCopyState(ok ? "done" : "failed");
+if (copyTimer.current !== null) window.clearTimeout(copyTimer.current);
+copyTimer.current = window.setTimeout(() => setCopyState("idle"), 2500);
+};
+const revealedRef = useRef(open);
+// Set when this row's own gesture flips `open`, so the effect below does
+// not restart the spring without the release velocity.
+const selfChange = useRef(false);
+
+const render = (offset: number) => {
+offsetRef.current = offset;
+if (offset > 0 && !revealedRef.current) {
+revealedRef.current = true;
+setRevealed(true);
+} else if (offset === 0 && revealedRef.current && !gesture.current?.locked) {
+revealedRef.current = false;
+setRevealed(false);
+}
+const content = contentRef.current;
+if (content) {
+content.style.transform = `translate3d(${-offset}px, 0, 0)`;
+}
+const button = buttonRef.current;
+if (button) {
+// Fixed-width button revealed by clipping, so its text never stretches.
+const hidden = Math.max(0, SWIPE_BUTTON_WIDTH - offset);
+button.style.clipPath = `inset(0 0 0 ${hidden}px)`;
+button.style.visibility = offset > 0 ? "visible" : "hidden";
+}
+};
+
+const stopAnimation = () => {
+if (frameRef.current !== null) {
+cancelAnimationFrame(frameRef.current);
+frameRef.current = null;
+}
+};
+
+// Critically damped spring toward the target, starting from the release
+// velocity: fast flicks carry through, slow releases settle gently,
+// with no overshoot bounce.
+const springTo = (target: number, initialVelocity: number) => {
+stopAnimation();
+if (window.matchMedia("(prefers-reduced-motion: reduce)").matches) {
+render(target);
+return;
+}
+let position = offsetRef.current;
+let velocity = initialVelocity; // px per second, + = opening
+let last = performance.now();
+const stiffness = 300;
+const damping = 2 * Math.sqrt(stiffness) * 0.92;
+const step = (now: number) => {
+const dt = Math.min(0.032, Math.max(0.001, (now - last) / 1000));
+last = now;
+const acceleration = -stiffness * (position - target) - damping * velocity;
+velocity += acceleration * dt;
+position += velocity * dt;
+if (Math.abs(position - target) < 0.5 && Math.abs(velocity) < 12) {
+frameRef.current = null;
+render(target);
+return;
+}
+render(position);
+frameRef.current = requestAnimationFrame(step);
+};
+frameRef.current = requestAnimationFrame(step);
+};
+
+// Animate when open state changes from outside the gesture (another row
+// opened, tap elsewhere, keyboard focus).
+const firstRender = useRef(true);
+useEffect(() => {
+if (firstRender.current) {
+firstRender.current = false;
+render(open ? SWIPE_BUTTON_WIDTH : 0);
+return;
+}
+if (selfChange.current) {
+selfChange.current = false;
+return;
+}
+if (!gesture.current?.locked) {
+springTo(open ? SWIPE_BUTTON_WIDTH : 0, 0);
+}
+ // eslint-disable-next-line react-hooks/exhaustive-deps
+}, [open]);
+
+useEffect(() => stopAnimation, []);
+
+useEffect(() => {
+if (revealed) {
+render(offsetRef.current);
+if (keyboardOpen.current) {
+keyboardOpen.current = false;
+buttonRef.current?.focus();
+}
+}
+ // eslint-disable-next-line react-hooks/exhaustive-deps
+}, [revealed]);
+
+const releaseVelocity = (samples: Array<{ t: number; offset: number }>) => {
+const now = performance.now();
+const recent = samples.filter((s) => now - s.t <= 90);
+const first = recent[0];
+const lastSample = recent[recent.length - 1];
+if (!first || !lastSample || lastSample.t - first.t < 8) return 0;
+return ((lastSample.offset - first.offset) / (lastSample.t - first.t)) * 1000;
+};
+
+const endGesture = () => {
+const current = gesture.current;
+gesture.current = null;
+if (!current?.locked) return;
+if (current.moved > 6) suppressClick.current = true;
+const velocity = releaseVelocity(current.samples);
+// Project where the flick is heading; a light flick opens, a slow
+// drag back closes, regardless of the exact release position.
+const projected = offsetRef.current + velocity * 0.16;
+const shouldOpen = projected > SWIPE_BUTTON_WIDTH / 2;
+if (shouldOpen !== openRef.current) {
+selfChange.current = true;
+onOpenChange(shouldOpen);
+}
+springTo(shouldOpen ? SWIPE_BUTTON_WIDTH : 0, velocity);
+};
+
+const { period, description } = parseDetail(item.detail);
+
+return (
+<li data-swipe-row={item.id} className="relative overflow-hidden">
+{revealed && (
+<button
+ref={buttonRef}
+type="button"
+aria-label={`このお店は不要：${item.store}`}
+onClick={() => onExclude(item.store)}
+onFocus={() => {
+if (!openRef.current) onOpenChange(true);
+}}
+onKeyDown={(event) => {
+if (event.key === "Escape" || event.key === "ArrowRight") {
+event.preventDefault();
+onOpenChange(false);
+linkRef.current?.focus();
+}
+}}
+className="absolute inset-y-0 right-0 flex items-center justify-center bg-[#c62828] px-2 text-base font-bold leading-[1.5] text-white"
+style={{ width: SWIPE_BUTTON_WIDTH, clipPath: `inset(0 0 0 ${SWIPE_BUTTON_WIDTH}px)` }}
+>
+このお店は不要
+</button>
+)}
+<div
+ref={contentRef}
+className="relative touch-pan-y select-none will-change-transform"
+onKeyDown={(event) => {
+if (event.key === "ArrowLeft" && !openRef.current) {
+event.preventDefault();
+keyboardOpen.current = true;
+onOpenChange(true);
+} else if (event.key === "ArrowRight" && openRef.current) {
+event.preventDefault();
+onOpenChange(false);
+}
+}}
+onPointerDown={(event) => {
+if (event.pointerType === "mouse" && event.button !== 0) return;
+stopAnimation();
+gesture.current = {
+pointerId: event.pointerId,
+startX: event.clientX,
+startY: event.clientY,
+startOffset: offsetRef.current,
+locked: false,
+dead: false,
+moved: 0,
+samples: [{ t: performance.now(), offset: offsetRef.current }],
+};
+}}
+onPointerMove={(event) => {
+const current = gesture.current;
+if (!current || current.pointerId !== event.pointerId || current.dead) return;
+const dx = event.clientX - current.startX;
+const dy = event.clientY - current.startY;
+if (!current.locked) {
+if (Math.abs(dx) > 3 && Math.abs(dx) > Math.abs(dy)) {
+current.locked = true;
+try {
+event.currentTarget.setPointerCapture(event.pointerId);
+} catch {
+// Pointer capture is best-effort; the gesture still tracks.
+}
+} else if (Math.abs(dy) > 3 && Math.abs(dy) >= Math.abs(dx)) {
+// Vertical intent: hand the gesture to page scrolling.
+current.dead = true;
+return;
+} else {
+return;
+}
+}
+current.moved = Math.max(current.moved, Math.abs(dx));
+// 1:1 with the finger inside the travel range; gentle resistance
+// beyond either end so it never feels stuck or jumps.
+const raw = current.startOffset - dx;
+const resisted =
+raw > SWIPE_BUTTON_WIDTH
+? SWIPE_BUTTON_WIDTH + (raw - SWIPE_BUTTON_WIDTH) * 0.32
+: raw < 0
+? raw * 0.32
+: raw;
+current.samples.push({ t: performance.now(), offset: resisted });
+if (current.samples.length > 24) current.samples.shift();
+render(resisted);
+}}
+onPointerUp={endGesture}
+onPointerCancel={endGesture}
+onClickCapture={(event) => {
+if (suppressClick.current) {
+suppressClick.current = false;
+event.preventDefault();
+event.stopPropagation();
+return;
+}
+if (openRef.current) {
+event.preventDefault();
+event.stopPropagation();
+onOpenChange(false);
+}
+}}
+>
+<a
+ref={linkRef}
+href={item.url}
+target="_blank"
+rel="noreferrer"
+draggable={false}
+className={`flex min-w-0 flex-1 items-start gap-3 px-1 pt-3 ${item.couponCode ? "pb-1.5" : "pb-3"}`}
+>
+<ItemThumbnail item={item} failed={failed} onFail={onFail} />
+<span className="min-w-0 flex-1">
+{/* Four rows: store / content / period / notes. Empty rows are
+skipped, so an item without notes ends at the period row. */}
+<span className="block break-words text-base font-bold leading-[1.5]">
+{item.store}
+</span>
+{item.title && (
+<span className="mt-0.5 block break-words text-base leading-[1.5]">
+<HighlightedText text={item.title} />
+</span>
+)}
+{(period.length > 0 || item.isPreview || item.isNew || badgesFor(item).length > 0) && (
+<span className="mt-1 flex flex-wrap items-center gap-x-2 gap-y-1">
+{period.length > 0 && (
+<span className="min-w-0 break-words text-base font-bold leading-[1.5] tabular-nums">
+{period.map((segment, index) => (
+<span
+key={index}
+className={segment.length <= 18 ? "whitespace-nowrap" : undefined}
+>
+{index > 0 && "・"}
+{segment}
+</span>
+))}
+</span>
+)}
+{item.isNew && <Badge variant="ok">新着</Badge>}
+{item.isPreview && <Badge variant="secondary">予告</Badge>}
+{badgesFor(item).map((word) => (
+<Badge key={word}>{word}</Badge>
+))}
+</span>
+)}
+{description && (
+<span className="mt-0.5 block break-words text-sm leading-[1.5] text-[var(--dim)]">
+<HighlightedText text={description} />
+</span>
+)}
+</span>
+<span className="sr-only">
+左矢印キーで「このお店は不要」ボタンを表示できます
+</span>
+</a>
+{item.couponCode && (
+<div className="pb-3 pl-[calc(5.25rem+1rem)] pr-1">
+<button
+type="button"
+aria-label={`${item.store}のクーポンコード ${item.couponCode} をコピー`}
+onClick={copyCoupon}
+className="inline-flex min-h-11 max-w-full flex-wrap items-center gap-x-2 gap-y-0.5 rounded-[var(--radius)] border border-dashed border-[var(--border-strong)] bg-[var(--surface-alt)] px-3 py-1 text-left"
+>
+<span className="text-sm font-bold leading-[1.5] text-[var(--dim)]">
+クーポンコード
+</span>
+<span className="break-all text-base font-bold leading-[1.5] tracking-wide">
+{item.couponCode}
+</span>
+<span
+role="status"
+className="inline-flex items-center gap-1 text-sm font-bold leading-[1.5] text-[var(--link)]"
+>
+{copyState === "done" ? (
+<>
+<Check aria-hidden className="size-4" />
+コピーしました
+</>
+) : copyState === "failed" ? (
+"コピーできませんでした"
+) : (
+<>
+<Copy aria-hidden className="size-4" />
+コピー
+</>
+)}
+</span>
+</button>
+</div>
+)}
+</div>
+</li>
+);
+}
+
+function ItemThumbnail({
+item,
+failed,
+onFail,
+}: {
+item: Item;
+failed: boolean;
+onFail: () => void;
+}) {
+if (item.imageUrl && !failed) {
+return (
+<img
+src={item.imageUrl}
+alt={item.store}
+loading="lazy"
+draggable={false}
+onError={onFail}
+className="h-[4.25rem] w-[5.25rem] shrink-0 rounded-[var(--radius)] border border-[var(--border)] bg-white object-contain"
+/>
+);
+}
+const initial = Array.from(item.store.trim())[0] ?? "";
+return (
+<span
+aria-hidden
+className="flex h-[4.25rem] w-[5.25rem] shrink-0 items-center justify-center rounded-[var(--radius)] border border-[var(--border)] bg-[var(--accent-soft)] text-[var(--accent)]"
+>
+<span className="text-2xl font-bold leading-none">{initial}</span>
+</span>
+);
+}
+
+function PlaceFields({
+place,
+radiusKm,
+onPlaceChange,
+onRadiusChange,
+idPrefix,
+}: {
+place: string;
+radiusKm: number;
+onPlaceChange: (place: string) => void;
+onRadiusChange: (radiusKm: number) => void;
+idPrefix: string;
+}) {
+return (
+<div>
+<label htmlFor={`${idPrefix}-place`} className="block text-base font-bold leading-[1.5]">
+場所（駅名・地名・住所）
+</label>
+<Input
+id={`${idPrefix}-place`}
+value={place}
+maxLength={100}
+onChange={(event) => onPlaceChange(event.target.value)}
+placeholder="例：磐田駅、浜松駅"
+className="mt-1"
+/>
+<label htmlFor={`${idPrefix}-radius`} className="mt-4 block text-base font-bold leading-[1.5]">
+距離：半径{radiusKm}km
+</label>
+<Slider
+id={`${idPrefix}-radius`}
+aria-label="半径（km）"
+min={1}
+max={20}
+step={1}
+value={radiusKm}
+onValueChange={onRadiusChange}
+/>
+<div aria-hidden className="flex justify-between text-sm text-[var(--dim)]">
+<span>1km</span>
+<span>20km</span>
+</div>
+<p role="status" className="mt-2 text-base font-bold leading-[1.5]">
+{place.trim() || "場所未入力"}から半径{radiusKm}km
+</p>
+</div>
+);
+}
+
+function Tutorial({
+initialPlace,
+initialRadiusKm,
+reopened,
+saving,
+onStart,
+onSkip,
+}: {
+initialPlace: string;
+initialRadiusKm: number;
+reopened: boolean;
+saving: boolean;
+onStart: (place: string, radiusKm: number) => void;
+onSkip: () => void;
+}) {
+const [place, setPlace] = useState(initialPlace);
+const [radiusKm, setRadiusKm] = useState(initialRadiusKm);
+const [error, setError] = useState("");
+return (
+<div className="fixed inset-0 z-[60] flex items-end justify-center bg-[var(--overlay)] p-4 pb-safe sm:items-center">
+<div
+role="dialog"
+aria-modal="true"
+aria-label="チュートリアル"
+className="max-h-[92dvh] w-full max-w-lg overflow-y-auto rounded-xl bg-[var(--surface)] p-5 text-[var(--text)] shadow-xl"
+>
+<h2 className="text-xl font-bold leading-[1.5]">近所のオトク情報の場所と距離</h2>
+<p className="mt-3 text-base leading-[1.7]">
+選んだ場所から選んだ半径以内のお得情報（セール・イベント・新店）を、毎朝更新して表示します。まだ始まっていない予告も、内容に合うカテゴリに「予告」バッジ付きで入ります。
+</p>
+<div className="mt-4">
+<PlaceFields
+idPrefix="tutorial"
+place={place}
+radiusKm={radiusKm}
+onPlaceChange={setPlace}
+onRadiusChange={setRadiusKm}
+/>
+</div>
+{error && (
+<p role="alert" className="mt-2 text-base font-bold text-[var(--warn-text)]">
+{error}
+</p>
+)}
+<p className="mt-3 text-base leading-[1.7]">
+不要なお店は、項目を左にフリックして「このお店は不要」で消せます。設定の「不要にしたお店」から戻せます。
+</p>
+<p className="mt-3 text-base leading-[1.7]">あとから設定で変えられます。</p>
+<div className="mt-5 flex flex-col gap-2">
+<Button
+disabled={saving}
+onClick={() => {
+if (!place.trim()) {
+setError("場所を入力してください。");
+return;
+}
+onStart(place.trim(), radiusKm);
+}}
+>
+この条件で始める
+</Button>
+<Button variant="outline" disabled={saving} onClick={onSkip}>
+{reopened ? "閉じる" : "初期値のまま始める"}
+</Button>
+</div>
+</div>
+</div>
+);
+}
+
+function DrawerRow({
+icon,
+label,
+expanded,
+onToggle,
+children,
+}: {
+icon: React.ReactNode;
+label: string;
+expanded: boolean;
+onToggle: () => void;
+children?: React.ReactNode;
+}) {
+return (
+<div className="border-b border-[var(--border)]">
+<button
+type="button"
+aria-expanded={children ? expanded : undefined}
+onClick={onToggle}
+className="flex min-h-11 w-full items-center gap-3 px-4 py-3 text-left text-base font-bold leading-[1.5] hover:bg-[var(--surface-alt)] [&_svg]:size-5 [&_svg]:shrink-0"
+>
+{icon}
+<span className="min-w-0 flex-1">{label}</span>
+</button>
+{children && expanded && <div className="px-4 pb-4">{children}</div>}
+</div>
+);
+}
+
+function SettingsDrawer({
+open,
+onOpenChange,
+section,
+onSectionChange,
+ui,
+onUiChange,
+place,
+radiusKm,
+onSavePlace,
+savingPlace,
+onReopenTutorial,
+onNotice,
+excludedStores,
+onRestoreStore,
+}: {
+open: boolean;
+onOpenChange: (open: boolean) => void;
+section: string;
+onSectionChange: (section: string) => void;
+ui: UiSettings;
+onUiChange: (ui: UiSettings) => void;
+place: string;
+radiusKm: number;
+onSavePlace: (place: string, radiusKm: number) => void;
+savingPlace: boolean;
+onReopenTutorial: () => void;
+onNotice: (notice: string) => void;
+excludedStores: string[];
+onRestoreStore: (store: string) => void;
+}) {
+const [draftPlace, setDraftPlace] = useState(place);
+const [draftRadius, setDraftRadius] = useState(radiusKm);
+const [placeError, setPlaceError] = useState("");
+const fileRef = useRef<HTMLInputElement>(null);
+
+useEffect(() => {
+if (open) {
+setDraftPlace(place);
+setDraftRadius(radiusKm);
+setPlaceError("");
+}
+}, [open, place, radiusKm]);
+
+const toggle = (key: string) => onSectionChange(section === key ? "" : key);
+
+const onUpload = (event: ChangeEvent<HTMLInputElement>) => {
+const file = event.target.files?.[0];
+event.target.value = "";
+if (!file) return;
+const url = URL.createObjectURL(file);
+const image = new Image();
+image.onload = () => {
+URL.revokeObjectURL(url);
+const scale = Math.min(1, 1600 / Math.max(image.width, image.height));
+const canvas = document.createElement("canvas");
+canvas.width = Math.max(1, Math.round(image.width * scale));
+canvas.height = Math.max(1, Math.round(image.height * scale));
+const context = canvas.getContext("2d");
+if (!context) return;
+context.drawImage(image, 0, 0, canvas.width, canvas.height);
+const dataUrl = canvas.toDataURL("image/jpeg", 0.82);
+try {
+localStorage.setItem(
+STORAGE_KEY,
+JSON.stringify({ ...ui, background: dataUrl }),
+);
+onUiChange({ ...ui, background: dataUrl });
+onNotice("背景画像を設定しました。");
+} catch {
+onNotice("背景画像を保存できませんでした。別の画像で試してください。");
+}
+};
+image.onerror = () => {
+URL.revokeObjectURL(url);
+onNotice("画像を読み込めませんでした。");
+};
+image.src = url;
+};
+
+return (
+<Sheet open={open} onOpenChange={onOpenChange} title="設定">
+<nav aria-label="設定">
+<DrawerRow
+icon={<MapPin aria-hidden />}
+label="場所と距離"
+expanded={section === "place"}
+onToggle={() => toggle("place")}
+>
+<PlaceFields
+idPrefix="settings"
+place={draftPlace}
+radiusKm={draftRadius}
+onPlaceChange={setDraftPlace}
+onRadiusChange={setDraftRadius}
+/>
+{placeError && (
+<p role="alert" className="mt-2 text-base font-bold text-[var(--warn-text)]">
+{placeError}
+</p>
+)}
+<Button
+className="mt-3 w-full"
+disabled={savingPlace}
+onClick={() => {
+if (!draftPlace.trim()) {
+setPlaceError("場所を入力してください。");
+return;
+}
+onSavePlace(draftPlace.trim(), draftRadius);
+}}
+>
+保存
+</Button>
+</DrawerRow>
+
+<DrawerRow
+icon={<Type aria-hidden />}
+label="フォントサイズ"
+expanded={section === "font"}
+onToggle={() => toggle("font")}
+>
+<label htmlFor="font-size-slider" className="block text-base font-bold leading-[1.5]">
+{ui.fontPercent}%
+</label>
+<Slider
+id="font-size-slider"
+aria-label="フォントサイズ（%）"
+min={50}
+max={150}
+step={5}
+value={ui.fontPercent}
+onValueChange={(value) => onUiChange({ ...ui, fontPercent: value })}
+/>
+<div aria-hidden className="flex justify-between text-sm text-[var(--dim)]">
+<span>50%</span>
+<span>150%</span>
+</div>
+</DrawerRow>
+
+<DrawerRow
+icon={<Moon aria-hidden />}
+label="ダークモード"
+expanded={section === "theme"}
+onToggle={() => toggle("theme")}
+>
+<div role="radiogroup" aria-label="ダークモード" className="flex flex-col">
+{(
+[
+{ value: "light", label: "ライト" },
+{ value: "dark", label: "ダーク" },
+{ value: "system", label: "端末に合わせる" },
+] as Array<{ value: ThemeMode; label: string }>
+).map((option) => (
+<label
+key={option.value}
+className="flex min-h-11 cursor-pointer items-center gap-3 text-base leading-[1.5]"
+>
+<input
+type="radio"
+name="theme-mode"
+value={option.value}
+checked={ui.themeMode === option.value}
+onChange={() => onUiChange({ ...ui, themeMode: option.value })}
+className="size-5 shrink-0 accent-[var(--accent)]"
+/>
+{option.label}
+</label>
+))}
+</div>
+</DrawerRow>
+
+<DrawerRow
+icon={<ImageIcon aria-hidden />}
+label="背景画像"
+expanded={section === "background"}
+onToggle={() => toggle("background")}
+>
+<div className="flex flex-wrap gap-2">
+<Button
+variant={ui.background === "none" ? "default" : "outline"}
+size="sm"
+aria-pressed={ui.background === "none"}
+onClick={() => onUiChange({ ...ui, background: "none" })}
+>
+なし
+</Button>
+{BACKGROUND_PRESETS.map((preset) => (
+<button
+key={preset.id}
+type="button"
+aria-label={`背景候補：${preset.label}`}
+aria-pressed={ui.background === preset.id}
+onClick={() => onUiChange({ ...ui, background: preset.id })}
+className={cn(
+"h-11 w-14 rounded-[var(--radius)] border-2",
+ui.background === preset.id
+? "border-[var(--accent)]"
+: "border-[var(--border-strong)]",
+)}
+style={{ background: preset.css }}
+/>
+))}
+</div>
+<input
+ref={fileRef}
+type="file"
+accept="image/*"
+aria-label="背景画像をアップロード"
+className="sr-only"
+onChange={onUpload}
+/>
+<Button
+variant="outline"
+className="mt-3 w-full"
+onClick={() => fileRef.current?.click()}
+>
+画像をアップロード
+</Button>
+</DrawerRow>
+
+<DrawerRow
+icon={<Ban aria-hidden />}
+label={`不要にしたお店（${excludedStores.length}件）`}
+expanded={section === "excluded"}
+onToggle={() => toggle("excluded")}
+>
+{excludedStores.length === 0 ? (
+<p className="text-base leading-[1.7]">
+不要にしたお店はありません。項目を左にフリックすると「このお店は不要」が出ます。
+</p>
+) : (
+<ul className="flex flex-col">
+{excludedStores.map((store) => (
+<li
+key={store}
+className="flex min-h-11 items-center gap-2 border-b border-[var(--border)] py-1 last:border-b-0"
+>
+<span className="min-w-0 flex-1 break-words text-base leading-[1.5]">
+{store}
+</span>
+<Button
+variant="outline"
+size="sm"
+aria-label={`${store}を戻す`}
+onClick={() => onRestoreStore(store)}
+>
+戻す
+</Button>
+</li>
+))}
+</ul>
+)}
+</DrawerRow>
+
+<DrawerRow
+icon={<BookOpen aria-hidden />}
+label="チュートリアルをもう一度見る"
+expanded={false}
+onToggle={onReopenTutorial}
+/>
+
+<DrawerRow
+icon={<RotateCcw aria-hidden />}
+label="初期値に戻す"
+expanded={section === "reset"}
+onToggle={() => toggle("reset")}
+>
+<p className="text-base leading-[1.7]">
+フォントサイズ80%、ダークモードは端末に合わせる、背景画像なしに戻します。
+</p>
+<Button
+variant="outline"
+className="mt-3 w-full"
+onClick={() => {
+onUiChange(DEFAULT_UI);
+onNotice("設定を初期値に戻しました。");
+}}
+>
+初期値に戻す
+</Button>
+</DrawerRow>
+</nav>
+</Sheet>
+);
+}

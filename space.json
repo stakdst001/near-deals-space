@@ -1,0 +1,13 @@
+{
+  "description": "選んだ場所から選んだ半径以内のセール、イベント、新店を日付ごとに確認できる一覧です。予告は各カテゴリにバッジ付きで入ります。",
+  "entry": "client/dist/index.html",
+  "name": "近所のオトク情報",
+  "platformVersion": 33,
+  "runtime": "typescript",
+  "slug": "pan-tian-yi-zhou-bian-ode-qing-bao",
+  "targets": [
+    "mobile",
+    "desktop",
+    "widget"
+  ]
+}
