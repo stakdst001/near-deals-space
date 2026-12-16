@@ -15,7 +15,7 @@ ref={ref}
 type="range"
 value={value}
 onChange={(event) => onValueChange(Number(event.target.value))}
-className={cn("min-h-11 w-full cursor-pointer", className)}
+className={cn("min-h-[max(2.75rem,44px)] w-full cursor-pointer", className)}
 {...props}
 />
 ),

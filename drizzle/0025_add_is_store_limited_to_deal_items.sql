@@ -1,0 +1,1 @@
+ALTER TABLE deal_items ADD COLUMN is_store_limited INTEGER NOT NULL DEFAULT 0;

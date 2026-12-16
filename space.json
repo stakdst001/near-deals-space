@@ -1,13 +1,8 @@
 {
-  "description": "選んだ場所から選んだ半径以内のセール、イベント、新店を一覧で確認できるスペースです。お店リストは作らず、ニュース・ネット記事の巡回を中心に、実質20%引き以上のセールを毎日06:00に更新します。",
+  "description": "選んだ場所から選んだ半径以内にある、実質20%引き以上のセール、イベント、新店・閉店を日付ごとに確認できる一覧です。毎朝6時に更新します。",
   "entry": "client/dist/index.html",
   "name": "近くのお得情報",
   "platformVersion": 33,
   "runtime": "typescript",
-  "slug": "jin-kunoode-qing-bao-niyusuzhong-xin",
-  "targets": [
-    "mobile",
-    "desktop",
-    "widget"
-  ]
+  "slug": "jin-kunoode-qing-bao-niyusuzhong-xin"
 }

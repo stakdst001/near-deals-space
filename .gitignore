@@ -11,3 +11,4 @@ audits/
 .bun-cache/
 *.tsbuildinfo
 *.tsbuildinfo.*
+bun.lock

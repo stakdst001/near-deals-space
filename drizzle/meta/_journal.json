@@ -5,99 +5,176 @@
     {
       "idx": 0,
       "version": "6",
-      "when": 1797061858596,
+      "when": 1797147156573,
       "tag": "0001_initial",
       "breakpoints": true
     },
     {
       "idx": 1,
       "version": "6",
-      "when": 1797061858596,
+      "when": 1797147156573,
       "tag": "0002_deals_edition_tables",
       "breakpoints": true
     },
     {
       "idx": 2,
       "version": "6",
-      "when": 1797066683701,
+      "when": 1797147156573,
       "tag": "0003_add_item_image_columns",
       "breakpoints": true
     },
     {
       "idx": 3,
       "version": "6",
-      "when": 1797070514138,
+      "when": 1797147156573,
       "tag": "0004_preview_items_into_categories",
       "breakpoints": true
     },
     {
       "idx": 4,
       "version": "6",
-      "when": 1797070609211,
+      "when": 1797147156573,
       "tag": "0005_excluded_stores",
       "breakpoints": true
     },
     {
       "idx": 5,
       "version": "6",
-      "when": 1797070753410,
+      "when": 1797147156573,
       "tag": "0006_closing_preview_into_sale",
       "breakpoints": true
     },
     {
       "idx": 6,
       "version": "6",
-      "when": 1797072882133,
+      "when": 1797147156573,
       "tag": "0007_add_image_kind",
       "breakpoints": true
     },
     {
       "idx": 7,
       "version": "6",
-      "when": 1797084198356,
+      "when": 1797147156573,
       "tag": "0008_add_is_new_and_coupon_code",
       "breakpoints": true
     },
     {
       "idx": 8,
       "version": "6",
-      "when": 1797085541399,
+      "when": 1797147156573,
       "tag": "0009_candidate_stores_list",
       "breakpoints": true
     },
     {
       "idx": 9,
       "version": "6",
-      "when": 1797087808816,
+      "when": 1797147156573,
       "tag": "0010_candidate_map_coordinates",
       "breakpoints": true
     },
     {
       "idx": 10,
       "version": "6",
-      "when": 1797088931896,
+      "when": 1797147156573,
       "tag": "0011_candidate_store_logos",
       "breakpoints": true
     },
     {
       "idx": 11,
       "version": "6",
-      "when": 1797089051764,
+      "when": 1797147156573,
       "tag": "0012_candidate_search_log",
       "breakpoints": true
     },
     {
       "idx": 12,
       "version": "6",
-      "when": 1797094385573,
+      "when": 1797147156573,
       "tag": "0013_pinned_items",
       "breakpoints": true
     },
     {
       "idx": 13,
       "version": "6",
-      "when": 1797094936487,
+      "when": 1797147156573,
       "tag": "0014_hidden_sales",
+      "breakpoints": true
+    },
+    {
+      "idx": 14,
+      "version": "6",
+      "when": 1797147156573,
+      "tag": "0015_settings_center_coordinates",
+      "breakpoints": true
+    },
+    {
+      "idx": 15,
+      "version": "6",
+      "when": 1797147156573,
+      "tag": "0016_drop_coupon_code",
+      "breakpoints": true
+    },
+    {
+      "idx": 16,
+      "version": "6",
+      "when": 1797147156573,
+      "tag": "0017_hidden_items_category",
+      "breakpoints": true
+    },
+    {
+      "idx": 17,
+      "version": "6",
+      "when": 1797147156573,
+      "tag": "0018_excluded_genres",
+      "breakpoints": true
+    },
+    {
+      "idx": 18,
+      "version": "6",
+      "when": 1797147156573,
+      "tag": "0019_included_stores_investigate_override",
+      "breakpoints": true
+    },
+    {
+      "idx": 19,
+      "version": "6",
+      "when": 1797147156573,
+      "tag": "0020_add_candidate_store_reading",
+      "breakpoints": true
+    },
+    {
+      "idx": 20,
+      "version": "6",
+      "when": 1797147156573,
+      "tag": "0021_genre_build_states",
+      "breakpoints": true
+    },
+    {
+      "idx": 21,
+      "version": "6",
+      "when": 1797147156573,
+      "tag": "0022_genre_build_search_interval",
+      "breakpoints": true
+    },
+    {
+      "idx": 22,
+      "version": "6",
+      "when": 1797147156573,
+      "tag": "0023_reset_investigate_defaults",
+      "breakpoints": true
+    },
+    {
+      "idx": 23,
+      "version": "6",
+      "when": 1797147156573,
+      "tag": "0024_add_watch_state",
+      "breakpoints": true
+    },
+    {
+      "idx": 24,
+      "version": "6",
+      "when": 1797414262861,
+      "tag": "0025_add_is_store_limited_to_deal_items",
       "breakpoints": true
     }
   ]

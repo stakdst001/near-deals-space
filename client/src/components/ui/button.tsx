@@ -21,8 +21,8 @@ ghost: "bg-transparent text-[var(--text)] border border-transparent hover:bg-[va
 };
 
 const sizes: Record<Size, string> = {
-default: "min-h-11 px-4 py-2 text-base",
-sm: "min-h-11 px-3 py-1.5 text-sm",
+default: "min-h-[max(2.75rem,44px)] px-4 py-2 text-base",
+sm: "min-h-[max(2.75rem,44px)] px-3 py-1.5 text-sm",
 icon: "h-11 w-11 shrink-0",
 };
 

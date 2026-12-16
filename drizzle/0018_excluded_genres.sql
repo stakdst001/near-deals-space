@@ -1,0 +1,5 @@
+CREATE TABLE excluded_genres (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  genre TEXT NOT NULL UNIQUE,
+  created_at INTEGER NOT NULL
+);

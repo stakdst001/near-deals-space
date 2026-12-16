@@ -14,9 +14,23 @@
 // never used. Logos render object-contain on white with their wasted
 // margin trimmed at save time. Stores with no confirmed logo
 // (軽トラ市, たい焼き屋 八, ヘアーサロンひだまり, 磐田市新造形創造館,
-// アミューズ豊田, 幸麻辣湯, 磐田駅前北口多目的広場) are deliberately
-// absent and render the initial-letter fallback instead of another
-// store's logo or a photo.
+// アミューズ豊田, 幸麻辣湯, 磐田駅前北口多目的広場, ワークピア磐田)
+// are deliberately absent and render the initial-letter fallback
+// instead of another store's logo or a photo. ワークピア磐田 was
+// searched 2026-12-16 (「ワークピア磐田 ロゴ」「ワークピア磐田
+// はじまりのオフィス」 image search plus its official site): only
+// exterior/interior photos were found, no logo, so it stays
+// unconfirmed. 幸麻辣湯 was re-checked 2026-12-16
+// (「幸麻辣湯 ロゴ」「サチマーラータン ロゴ」 image search plus a web
+// search for an official site): the chain's only official presence
+// found is Instagram, and every image found was a signage, menu, or
+// food photo, so it stays unconfirmed and renders the fallback.
+//
+// Same operator, different store names get separate entries with
+// each name's own logo (松屋 and 松のや, split 2026-12-16). A
+// combined key such as 「松屋・松のや」 never prefix-matches a branch
+// name like 「松のや 磐田岩井店」, which is why those items rendered
+// the initial-letter fallback.
 
 export interface StoreLogo {
   url: string;
@@ -127,6 +141,25 @@ export const STORE_LOGOS: Record<string, StoreLogo> = {
   "OUTSIDE THE BOX": logo(
     "https://opa-cms-production.s3.ap-northeast-1.amazonaws.com/shop/2043_logo_a4db3cb667d1402221b95a074ee472b028556906_thumb.jpg",
   ),
+  // Added 2026-12-16 for the new-store check (「店名 ロゴ」 image
+  // search, visually verified, preflight-fetched 200 image):
+  // カーコンビニ倶楽部, パルモ葬祭 (official site), 出雲殿互助会,
+  // BRILLANT CAETLA (AEON MALL shop guide), auショップ.
+  "カーコンビニ倶楽部": logo(
+    "https://oil.yoshii-co.com/wpadm/wp-content/uploads/2022/03/carcom-1024x280.png",
+  ),
+  "パルモ葬祭": logo(
+    "https://palmo-sosai.jp/userfiles/images/crematory/logo_image.jpg?3e6c89f9",
+  ),
+  "出雲殿互助会": logo(
+    "https://www.iwata-seaside-dreamfes.jp/_next/image?url=%2F_next%2Fstatic%2Fmedia%2Flogo_sponsor_s14.ffac2245.jpg&w=1080&q=75",
+  ),
+  "BRILLANT CAETLA": logo(
+    "https://en.aeonmall.global/_next/image?url=https%3A%2F%2F4ltg152e5bckmge3.public.blob.vercel-storage.com%2Fassets%2Fimages%2Fnagoyanoritakegarden%2Fshops%2Fimg-shops_163_logo.png&w=750&q=75",
+  ),
+  "auショップ": logo(
+    "https://umie.jp/files/shops/49775262560cc274e7aa80/1200x750_logo.png",
+  ),
   "イオンタウン": logo("https://www.aeontown.co.jp/assets-common/images/ogp.png"),
   "マックスバリュ": logo("https://www.aeontown.co.jp/chuzai/uploads/images/resized/500x0/aeontown/000074/000074/5f241214.jpg"),
   "ユーコープ": logo("https://image.en-gage.net/image/logo/513001/logo_0000513817.jpg"),
@@ -169,7 +202,11 @@ export const STORE_LOGOS: Record<string, StoreLogo> = {
   ),
   "すき家": logo("https://tokicco.net/wp-content/uploads/2023/04/TSK_logo_2024-16.png"),
   "吉野家": logo("https://shopping.c.yimg.jp/lib/gifteeegift/250606-giftee_logo.jpg"),
-  "松屋・松のや": logo("https://cdn.freebiesupply.com/logos/thumbs/2x/matsuya-foods-logo.png"),
+  // 松屋 and 松のや are separate brands of the same operator; each
+  // gets its own logo (「店名 ロゴ」 search 2026-12-16, visually
+  // verified: 松屋 brand mark, 松のや brand mark on white).
+  "松屋": logo("https://sozainavi.com/wp-content/uploads/2019/10/matsuya-600x400.jpg"),
+  "松のや": logo("https://livedoor.blogimg.jp/novq/imgs/8/6/86163148.jpg"),
   "CoCo壱番屋": logo("https://prototype.chi-value.com/wp-content/uploads/2021/06/%E3%82%AB%E3%83%AC%E3%83%BC%E3%83%8F%E3%82%A6%E3%82%B9CoCo%E5%A3%B1%E7%95%AA%E5%B1%8B.jpg"),
   "丸亀製麺": logo("https://pbs.twimg.com/media/FiotrzaaUAEip5G.jpg"),
   "サイゼリヤ": logo("https://image-cdn.baitoru.com/images_job_BS/22813/saizeriya_logo.jpg"),
@@ -246,6 +283,15 @@ export const STORE_LOGOS: Record<string, StoreLogo> = {
   "セカンドストリート": logo("https://ginzaparis.com/wp/wp-content/uploads/2026/01/2ndstreet.jpg"),
   "THREEPPY": logo("https://girls-award.com/wp-content/themes/2026ss/images/info/brand/THREEPPY.png"),
   "サン・ヴェルジェ": logo("https://sunverger.com/wp/wp-content/uploads/2022/04/cta_sunverger.jpg"),
+  // Added 2026-12-16: ステーキのあさくま was listed with no image
+  // and no logo record (the search-and-record step was skipped).
+  // 「ステーキのあさくま ロゴ」 image search, visually verified;
+  // the operator テンポスホールディングス site's logo banner,
+  // preflight-fetched 200 image/png with a cross-origin referer.
+  "ステーキのあさくま": logo(
+    "https://www.tenpos.co.jp/img/ir/bnr_logo-asakuma.png",
+  ),
+  "あさくま": logo("https://www.tenpos.co.jp/img/ir/bnr_logo-asakuma.png"),
 };
 
 /**

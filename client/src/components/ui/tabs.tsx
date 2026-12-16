@@ -38,7 +38,7 @@ className={cn(
 // No background change on tap/press/hover: the active tab is shown
 // by the underline and bold text only. Keyboard focus keeps the
 // outline from the base styles.
-"min-h-11 min-w-0 flex-1 basis-0 border-b-4 bg-transparent px-1 py-2 text-center text-base leading-[1.5] [-webkit-tap-highlight-color:transparent] hover:bg-transparent focus:bg-transparent active:bg-transparent",
+"min-h-[max(2.75rem,44px)] min-w-0 flex-1 basis-0 whitespace-nowrap border-b-4 bg-transparent px-1 py-2 text-center text-[min(1.0625rem,21px)] leading-[1.5] [-webkit-tap-highlight-color:transparent] hover:bg-transparent focus:bg-transparent active:bg-transparent",
 active
 ? "border-[var(--accent)] font-bold text-[var(--text)]"
 : "border-transparent text-[var(--dim)] hover:text-[var(--text)]",

@@ -7,9 +7,12 @@ import { integer, real, sqliteTable, text } from "drizzle-orm/sqlite-core";
 /** Single row (id = 1): the center place and radius the user chose. */
 export const settings = sqliteTable("settings", {
   id: integer("id").primaryKey(),
-  /** Center place name as entered, e.g. "磐田駅". */
+  /** User-chosen name for the center place, e.g. "磐田駅" or "自宅". */
   place: text("place").notNull(),
   radiusKm: integer("radius_km").notNull(),
+  /** Center coordinates picked on the map in settings; null only for legacy rows whose center was never resolved. */
+  centerLat: real("center_lat"),
+  centerLng: real("center_lng"),
   /** 1 once the first-run tutorial has been completed or skipped. */
   tutorialDone: integer("tutorial_done").notNull().default(0),
 });
@@ -23,6 +26,9 @@ export const editions = sqliteTable("editions", {
   /** Condition this edition was gathered for; may differ from settings. */
   place: text("place").notNull(),
   radiusKm: integer("radius_km").notNull(),
+  /** Center coordinates this edition was gathered for; null for editions stored before coordinates were saved. */
+  centerLat: real("center_lat"),
+  centerLng: real("center_lng"),
   /** JSON array of note strings, shown under the list. */
   notes: text("notes").notNull(),
   updatedAt: integer("updated_at", { mode: "timestamp_ms" })
@@ -40,8 +46,8 @@ export const dealItems = sqliteTable("deal_items", {
   isPreview: integer("is_preview").notNull().default(0),
   /** 1 when the same store+title was not in the previous day's edition (新着 badge). Computed at save time; 0 when there is no previous edition to compare. */
   isNew: integer("is_new").notNull().default(0),
-  /** Coupon code for this deal when the source publishes one; null renders nothing. Tap-to-copy in the UI. */
-  couponCode: text("coupon_code"),
+  /** 1 when the sale is limited to this one store （当該店舗限定）: the card headline then shows 「セール内容や商品【店舗名】」. Chain-wide / nationwide campaigns (including 一部店舗を除く) stay 0 and show no store name. Judged from the source at save time. */
+  isStoreLimited: integer("is_store_limited").notNull().default(0),
   store: text("store").notNull(),
   /** May be empty when the source line has no separate title. */
   title: text("title").notNull(),
@@ -60,11 +66,51 @@ export const dealItems = sqliteTable("deal_items", {
   sortOrder: integer("sort_order").notNull(),
 });
 
-/** Stores the user removed with リストから外す; their items are hidden and excluded from refreshes. */
+/**
+ * Stores the user switched to このお店を表示しない (the second
+ * left-flick button on the セール tab only; formerly the 調べない toggle):
+ * every item of that one store is hidden and refreshes do not list
+ * it again. The unit is the single store named here (branch
+ * included); other branches of the same chain are unaffected.
+ * Restored from the 表示しないお店 list below 非表示にしたセール, which deletes
+ * the row.
+ */
 export const excludedStores = sqliteTable("excluded_stores", {
   id: integer("id").primaryKey({ autoIncrement: true }),
   /** Store name as shown on the item (branch name included when present). */
   store: text("store").notNull().unique(),
+  createdAt: integer("created_at", { mode: "timestamp_ms" })
+    .notNull()
+    .$defaultFn(() => new Date()),
+});
+
+/**
+ * Stores the user switched to 調べる with the per-store toggle
+ * (or a genre's まとめて調べる). This explicit choice wins over
+ * the genre default, so a store in a genre other than 飲食・買い物
+ * stays 調べる across refreshes, while a newly found store with no
+ * row here follows its genre's default.
+ */
+export const includedStores = sqliteTable("included_stores", {
+  id: integer("id").primaryKey({ autoIncrement: true }),
+  /** Store name as shown on the item (branch name included when present). */
+  store: text("store").notNull().unique(),
+  createdAt: integer("created_at", { mode: "timestamp_ms" })
+    .notNull()
+    .$defaultFn(() => new Date()),
+});
+
+/**
+ * Legacy genre headings switched to 調べない in bulk before the
+ * per-store toggle existed. No new rows are written: bulk switches
+ * now record each current store in excluded_stores/included_stores.
+ * A row here still makes its heading's stores 調べない unless the
+ * user switched a store to 調べる (included_stores wins).
+ */
+export const excludedGenres = sqliteTable("excluded_genres", {
+  id: integer("id").primaryKey({ autoIncrement: true }),
+  /** Heading name from the ジャンル一覧 (server/src/genres.ts). */
+  genre: text("genre").notNull().unique(),
   createdAt: integer("created_at", { mode: "timestamp_ms" })
     .notNull()
     .$defaultFn(() => new Date()),
@@ -91,14 +137,21 @@ export const pinnedItems = sqliteTable("pinned_items", {
 });
 
 /**
- * Sale items hidden with このセールを非表示 (left flick on the セール
- * tab). Keyed by store + title, so the same sale stays hidden when the
- * morning refresh replaces the edition; the store itself stays on the
- * watch list and its other sales still show. Restoring from the sale
- * tab's footer deletes the row. Detail is kept for the footer listing.
+ * Items hidden with このセールを非表示 / このイベントを非表示 /
+ * この新店を非表示 (left flick on each tab). Keyed by category + store
+ * + title, so the same item stays hidden when the morning refresh
+ * replaces the edition; the store itself stays on the watch list and
+ * its other items still show. Restoring from the tab's footer deletes
+ * the row. Detail is kept for the footer listing. Rows stored before
+ * events and new stores could be hidden are sales (the default).
  */
 export const hiddenSales = sqliteTable("hidden_sales", {
   id: integer("id").primaryKey({ autoIncrement: true }),
+  category: text("category", {
+    enum: ["sale", "event", "new_store"],
+  })
+    .notNull()
+    .default("sale"),
   store: text("store").notNull(),
   title: text("title").notNull().default(""),
   detail: text("detail").notNull().default(""),
@@ -138,7 +191,9 @@ export const candidateStores = sqliteTable("candidate_stores", {
   id: integer("id").primaryKey({ autoIncrement: true }),
   /** Store/facility name, branch name included when known. */
   store: text("store").notNull(),
-  /** Genre used in the enumeration, e.g. スーパー / 飲食 / ガソリンスタンド. */
+  /** Hiragana reading of the full store name (kanji and digit names read out, katakana converted to hiragana); the map tab's ジャンル別 list sorts alphabet names (starting with a Latin letter, no reading needed, null here) first in alphabetical order and the rest by this reading in gojuuon order. Every non-alphabet store is completed before it is saved or returned, so null on such a row is legacy only and is filled all at once by fillStoreReadings. */
+  reading: text("reading"),
+  /** Trade name from the ジャンル一覧 (109 trades), e.g. スーパー/生鮮 / アパレル / レストラン. The map tab groups stores under the trade's heading （飲食, 買い物, …). */
   genre: text("genre").notNull(),
   address: text("address"),
   /** Coordinates resolved from the address, saved so they are not re-fetched daily; null renders in the unmapped list instead of a pin. */
@@ -151,4 +206,72 @@ export const candidateStores = sqliteTable("candidate_stores", {
   /** Owned logo bytes in ctx.blobs; null renders the initial-letter fallback. */
   imageBlobKey: text("image_blob_key"),
   sortOrder: integer("sort_order").notNull(),
+});
+
+/**
+ * Store-list build state per genre heading (11 rows, one per
+ * heading in GENRE_BUILD_ORDER). The list is built genre by genre:
+ * 飲食 and 買い物 first, then the remaining headings in order,
+ * one genre after another. Web searches run one at a time with
+ * at least searchIntervalSec seconds between them (5 normally,
+ * 10 when resuming after a search rate limit stopped a run);
+ * the whole build takes about 3 hours. Status is 未作成
+ * (pending) / 作成中 (in_progress) / 作成済み (done); progress
+ * holds where the work stopped (methods and search words done,
+ * next step) so a stopped run resumes from there. boosted is
+ * 1 when the user switched the genre ON midway, moving it ahead
+ * of the order. conditionKey is the center+radius the state
+ * belongs to; a different key means the place/radius changed and
+ * the build starts over from 飲食 and 買い物 (existing store rows
+ * are kept, never deleted). Building the list is separate from
+ * investigating deals: an OFF genre's deals are not checked, but
+ * its list build still proceeds.
+ */
+export const genreBuildStates = sqliteTable("genre_build_states", {
+  genre: text("genre").primaryKey(),
+  status: text("status", { enum: ["pending", "in_progress", "done"] })
+    .notNull()
+    .default("pending"),
+  /** Where the build stopped / what remains, in words; null before starting. */
+  progress: text("progress"),
+  /** 1 when the user switched this genre ON midway (moved ahead). */
+  boosted: integer("boosted").notNull().default(0),
+  /** Minimum seconds between web searches for this genre: 5, or 10 after a rate-limit stop. */
+  searchIntervalSec: integer("search_interval_sec").notNull().default(5),
+  /** Center+radius this state belongs to, "lat,lng,radiusKm". */
+  conditionKey: text("condition_key").notNull(),
+  startedAt: integer("started_at", { mode: "timestamp_ms" }),
+  updatedAt: integer("updated_at", { mode: "timestamp_ms" })
+    .notNull()
+    .$defaultFn(() => new Date()),
+});
+
+/**
+ * Single row (id = 1): the news-centered sale-watch state as JSON —
+ * the セール確認対象チェーン list (past >=20% discounts with
+ * calculations, repeat reasons, campaign-page URLs, founding/opening
+ * year-months), sale candidates awaiting judgment, weekly/monthly
+ * check remainders, unchecked scope, the previous condition (center,
+ * radius, target municipalities), the nationwide and regional patrol
+ * lists with entrance URLs (the regional list is rebuilt when the
+ * combination of target municipalities changes), official logos per
+ * store name and unconfirmed logos, candidates still unconfirmed
+ * (checked first next run), and per-refresh records (opened entrance
+ * URLs, checked time, every candidate extracted before filtering with
+ * its judgment 掲載する/掲載しない/未確認, per-entrance candidate vs
+ * extracted counts, candidate tallies, keywords with
+ * returned/checked counts, unchecked entrances, sources, rejected
+ * items with reasons).
+ * Written by the morning refresh agent through saveWatchState.
+ * The latest record's candidate breakdown is read back through
+ * getWatchState view=candidateBreakdown (judgment filter, paged);
+ * unconfirmedCandidates is derived from that record's 未確認
+ * candidates so the list, breakdown, and tallies always agree.
+ */
+export const watchState = sqliteTable("watch_state", {
+  id: integer("id").primaryKey(),
+  state: text("state").notNull(),
+  updatedAt: integer("updated_at", { mode: "timestamp_ms" })
+    .notNull()
+    .$defaultFn(() => new Date()),
 });

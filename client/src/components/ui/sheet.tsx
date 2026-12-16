@@ -1,4 +1,4 @@
-import { useEffect, type ReactNode } from "react";
+import { useEffect, useRef, type ReactNode } from "react";
 import { X } from "lucide-react";
 import { cn } from "../../lib/utils";
 import { Button } from "./button";
@@ -26,6 +26,15 @@ document.addEventListener("keydown", onKey);
 return () => document.removeEventListener("keydown", onKey);
 }, [open, onOpenChange]);
 
+// Focus the dialog once when it opens. An inline ref callback
+// (ref={(node) => node?.focus()}) is re-invoked on every render, so
+// each keystroke in a settings input moved focus back to the dialog,
+// blurred the input, and closed the keyboard.
+const dialogRef = useRef<HTMLDivElement>(null);
+useEffect(() => {
+if (open) dialogRef.current?.focus();
+}, [open]);
+
 if (!open) return null;
 return (
 <div className="fixed inset-0 z-50">
@@ -39,6 +48,8 @@ onClick={() => onOpenChange(false)}
 role="dialog"
 aria-modal="true"
 aria-label={title}
+tabIndex={-1}
+ref={dialogRef}
 className={cn(
 // Fixed px width and the settings-fixed scope (theme.css): the
 // font-size setting scales the list behind the panel, never the

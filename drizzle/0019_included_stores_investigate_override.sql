@@ -1,0 +1,5 @@
+CREATE TABLE included_stores (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  store TEXT NOT NULL UNIQUE,
+  created_at INTEGER NOT NULL
+);
