@@ -255,7 +255,7 @@ export const genreBuildStates = sqliteTable("genre_build_states", {
  * radius, target municipalities), the nationwide and regional patrol
  * lists with entrance URLs (the regional list is rebuilt when the
  * combination of target municipalities changes), official logos per
- * store name and unconfirmed logos, candidates still unconfirmed
+ * store name and unconfirmed logos, match candidates (event date, start time, competition, matchup, venue name/address, distance, spectating evidence, entrance, checked time; merged on date + start time + competition + matchup + venue), candidates still unconfirmed
  * (checked first next run), and per-refresh records (opened entrance
  * URLs, checked time, every candidate extracted before filtering with
  * its judgment 掲載する/掲載しない/未確認, per-entrance candidate vs
