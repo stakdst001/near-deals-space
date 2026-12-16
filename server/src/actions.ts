@@ -899,7 +899,7 @@ centerText
 ? `「${place}」（中心座標：${centerText}）から半径${radiusKm}km圏内のお得情報を、今日（${today}、Asia/Tokyo）分として調べてください。保存の順序は、まず saveWatchState で候補内訳を保存し、返り値の complete が true になってから replaceEdition で一覧を保存すること。候補内訳が不完全なままでは replaceEdition が保存を拒否し、更新は完了扱いになりません。`
 : `「${place}」から半径${radiusKm}km圏内のお得情報を、今日（${today}、Asia/Tokyo）分として調べてください。保存の順序は、まず saveWatchState で候補内訳を保存し、返り値の complete が true になってから replaceEdition で一覧を保存すること。候補内訳が不完全なままでは replaceEdition が保存を拒否し、更新は完了扱いになりません。`,
 "",
-"【必ず開く入口】次の入口は保存済みの巡回入口です。毎朝すべて開き（開けない場合は理由付きで uncheckedEntrances に記録）、入口ごとに開いたURL・確認日時・候補数／抽出数を entranceCandidateCounts に記録してください。商業施設入口はショップニュース等の詳細ページまで開き、テナントセール・イベント・新店を候補に記録してください。",
+"【必ず開く入口】次の入口は保存済みの巡回入口です。毎朝すべて開き（開けない場合は理由付きで uncheckedEntrances に記録）、入口ごとに開いたURL・確認日時・候補数／抽出数を entranceCandidateCounts に記録してください。商業施設入口はショップニュース等の詳細ページまで開き、テナントセール・イベント・新店を候補に記録してください。ショップニュース・お知らせ一覧の1ページ目の見出しは語句で絞らず詳細ページをすべて開き、見出し総数（headlineCount）と開いた詳細ページ数（openedDetailCount）を入口ごとに記録し、開いた詳細ページのURLを openedUrls に全部入れてください。開けなかった見出しは未確認として note と uncheckedScope に記録し、次回最初に開いてください。",
 ...requiredEntranceLines,
 ...(missingCreationKinds.length > 0
 ? [
@@ -923,7 +923,7 @@ centerText
 ? `- 中心は利用者が地図で選んだ座標（${centerText}）、半径は${radiusKm}km。「${place}」は利用者が付けた呼び名であり、地名とは限らない（例：「自宅」）。名前から場所を推測せず、必ずこの座標を中心にすること。店舗・施設の住所をジオコーディングし、中心座標からの直線距離が半径${radiusKm}km以内かを確認して、圏外のものは載せない。圏内か確認できないものも載せない。市区町村名は中心座標と半径の円から特定する。`
 : `- 中心は「${place}」、半径は${radiusKm}km。店舗・施設の住所で、中心から半径${radiusKm}km以内かを確認し、圏外のものは載せない。圏内か確認できないものも載せない。`,
 "- 記録の保存先：まず getWatchState で前回の記録（チェーン単位の確認用一覧、候補、未確認候補 unconfirmedCandidates、チェーン確認の残り、未確認の範囲、前回の中心地点・半径・対象市区町村、全国共通と地域ごとの巡回リスト patrolList、店ごとの公式ロゴ記録 storeLogos、ロゴ未確認 logoUnconfirmed）を読む。候補の内訳だけを読み戻す場合は getWatchState に view は candidateBreakdown、judgment は 掲載しない か 未確認（全件なら省略）、offset と limit（既定8件）を渡し、nextOffset で続きを読む。candidateBreakdown の candidateCount・listedCount・rejectedCount・unconfirmedCount は内訳から数えた件数で、total は絞り込んだ件数。unconfirmedCandidates は未確認の範囲として最初に確認する。前回の対象市区町村と今回の対象市区町村（中心地点から半径の円と重なる市区町村）を比べ、組み合わせが変わっていたら指示どおり地域リストを作り直す。replaceEdition の前に必ず saveWatchState で記録全体を保存し、返り値の complete が true であることを確認してから replaceEdition を呼ぶ（complete が false の場合は incompleteReasons の不足を直して保存し直す。途中で止まった場合も、未確認の範囲を記録して saveWatchState で保存し、replaceEdition は呼ばない）。候補内訳の checkedAt はサーバーが保存時刻（Asia/Tokyo）で記録する。巡回リストは入口URLと一緒に patrolList.nationwide（全国共通）と patrolList.regional（地域ごと）へ記録し、各入口で確認するタブを categories（sale＝セール、event＝イベント、new_store＝新店。複数タブで確認する入口は全部）に記録し、入口の種類を kind に記録する（週替わり価格・飲食チェーン公式・デリバリー・決済連携・クーポンまとめ・グルメニュース・チラシ集約は categories は sale、商業施設は sale・event・new_store の全部、試合は event。既存の入口は置き換えず新しい入口を足す）。patrolList.targetMunicipalities、regionalBuiltAt、regionalStatus、lastMonthlyReviewDateIso と condition.targetMunicipalities も更新する。records には毎回、開いた入口URL（openedUrls）、確認日時（checkedAt）、抽出した候補の数（extractedCandidateCount）、候補の全件と判定（candidates）、入口ごとの候補数と抽出数（entranceCandidateCounts）、候補数・掲載数・掲載しなかった数・未確認数（candidateCount、listedCandidateCount、rejectedCandidateCount、unconfirmedCandidateCount）、掲載しなかった候補と理由（rejected）、未確認の入口（uncheckedEntrances）と検索ワード、検索ごとの返却件数と確認件数（keywords の returnedCount と checkedCount。Instagram話題検索の検索語・返却件数・確認件数も keywords に入れ、抽出した候補と掲載しなかった理由は candidates と rejected に、検索で返らなかった投稿がある旨と終わらなかった分は uncheckedScope に記録する）、ロゴが確認できなかった店名（logoUnconfirmedStores）を記録する。getEdition で前日の一覧と非表示にした項目を見る。店舗単位のお店リストは作らない。",
-"- 候補の記録：セール用の巡回入口の1ページ目にある候補（割引、半額、%OFF、プライチ、1個買うと1個もらえる、還元、無料、特別価格、特価、値下げ、お得、円引き、増量、ポイント倍、セール、祭り、キャンペーンのいずれかが書かれた企画。割引率や通常価格が書かれていないものも含む）は、掲載条件で落とす前に全件を saveWatchState の records の最新1件の candidates に記録する。各候補には chain（チェーン名）、title（企画名）、target（対象商品。対象商品がない企画は対象店舗または支払方法）、condition（条件）、period（期間。入口に書かれていない場合は空にして期間未確認とする）、entrances（見つけた入口。複数入口にある同じ候補は1件にまとめて全部書く）、url（記事のURL。記事URLがない場合は見つけた入口のURLを書き、空にしない）、judgment（掲載する／掲載しない／未確認のいずれか1つ）、firstRecordedDateIso（最初に記録した日。前回から続く候補はその日を引き継ぐ）、category（sale／event／new_store。商業施設入口のイベント・新店・移転・リニューアル・閉店候補も記録する）、chainJudgment（チェーン判定）、radiusJudgment（半径判定）、hiddenCheck（非表示照合の結果。非表示項目・表示しないお店に当たるものは再表示せず掲載しない理由として記録する）、evidenceUrl（根拠リンク。ない候補は掲載しない）、calculation（実質割引率の計算に使った金額）、isFirstExtracted（今回初めて抽出した候補なら true）を全候補に書く。掲載しない場合は reason に理由を書く。未確認は掲載条件のうち確認できていない項目がある場合だけとし、uncheckedItems（確認できていない項目）、triedSources（試した情報源。公式のものを先に試し、見られなかった情報源はその旨も書き、今日の日付 YYYY-MM-DD を含める）を書く。前回の unconfirmedCandidates にある候補は未確認の範囲として最初に確認し、今回の candidates にも必ず判定を付けて入れる。未確認一覧 unconfirmedCandidates はサーバーが最新 records の未確認候補から作るため、unconfirmedCandidates だけに残さない（今回の candidates に入っていない前回未確認は未確認一覧から外れる）。重複した候補はサーバーが統合する。企画期間が終わった未確認候補と、最初に記録した日から7日たっても期間が確認できない未確認候補は、今回の candidates に掲載しない（reason に企画期間終了、または7日たっても期間未確認と書く）として記録し、未確認一覧から外す。ただし新店・閉店の日付未定候補には7日の決まりを適用せず、入口から消えたら外す。入口ごとの候補数と抽出した候補数は entranceCandidateCounts（entrance、url、candidateCount＝入口で数えた候補数、extractedCount＝抽出した候補数、note、kind＝入口の種類、checkedAt＝確認日時、openedUrls＝その入口で開いたURL）に記録して照合し、複数入口で同じ候補を見つけた場合は入口ごとの抽出数には各入口で1件と数えて候補記録は1件にまとめ、差がある場合は入口をもう1回確認し、もう1回確認しても差が残る場合は理由と未確認の範囲を note と uncheckedScope に記録する。候補数・掲載数・掲載しなかった数・未確認数は candidateCount、listedCandidateCount、rejectedCandidateCount、unconfirmedCandidateCount に記録する（サーバーが candidates の判定から数え直し、saveWatchState の返り値でも返す）。商業施設入口で候補がある場合は、ショップニュース等の詳細ページURLをその入口の openedUrls に含め、候補の entrances にその入口名を書く（候補0件の商業施設入口は、詳細告知がなかった旨を note に書く）。必須種類（週替わり価格・商業施設・飲食チェーン公式・デリバリー・決済連携・試合）の入口はすべて、入口別記録か理由付きの uncheckedEntrances のどちらかに必ず入れる。試合候補は category を event とし、chain にチーム名、title に対戦カード、eventDate（開催日 YYYY-MM-DD）、startTime（開始時刻）、competition（大会名）、matchup（対戦カード）、venueName（会場名）、venueAddress（住所）、distance（中心地点からの距離）、evidenceUrl（根拠リンク）、spectatingEvidence（一般客が会場で観戦できることの根拠）、entrances（入口名）、checkedAt（確認日時）、judgment（判定）、掲載しない場合は reason、未確認の場合は uncheckedItems を記録する。同じ試合は開催日・開始時刻・大会名・対戦カード・会場で1件に統合し、ダブルヘッダーは分ける。非表示にした試合は再表示せず掲載しない理由として記録する。週1回月曜日に試合入口を開いて1か月以内の試合を候補抽出し、毎朝は掲載中試合の延期・中止・会場変更と7日以内の新規発表だけ確認する。更新を終える前に、候補の全件に判定が付いているかと、saveWatchState の返り値 complete が true かを確認する。",
+"- 候補の記録：セール用の巡回入口の1ページ目にある候補（割引、半額、%OFF、プライチ、1個買うと1個もらえる、還元、無料、特別価格、特価、値下げ、お得、円引き、増量、ポイント倍、セール、祭り、キャンペーンのいずれかが書かれた企画。割引率や通常価格が書かれていないものも含む）は、掲載条件で落とす前に全件を saveWatchState の records の最新1件の candidates に記録する。各候補には chain（チェーン名）、title（企画名）、target（対象商品。対象商品がない企画は対象店舗または支払方法）、condition（条件）、period（期間。入口に書かれていない場合は空にして期間未確認とする）、entrances（見つけた入口。複数入口にある同じ候補は1件にまとめて全部書く）、url（記事のURL。記事URLがない場合は見つけた入口のURLを書き、空にしない）、judgment（掲載する／掲載しない／未確認のいずれか1つ）、firstRecordedDateIso（最初に記録した日。前回から続く候補はその日を引き継ぐ）、category（sale／event／new_store。商業施設入口のイベント・新店・移転・リニューアル・閉店候補も記録する）、chainJudgment（チェーン判定）、radiusJudgment（半径判定）、hiddenCheck（非表示照合の結果。非表示項目・表示しないお店に当たるものは再表示せず掲載しない理由として記録する）、evidenceUrl（根拠リンク。ない候補は掲載しない）、calculation（実質割引率の計算に使った金額）、isFirstExtracted（今回初めて抽出した候補なら true）を全候補に書く。繰り返し規則（毎週○曜日、毎月○日等）がある候補は recurrenceRule に規則、periodStartIso と periodEndIso に規則から計算した直近の実施期間を書く（実施中は通常掲載、開始前は予告掲載、開始日が7日より先のものは候補として記録して掲載しない判定とし、理由に開始が7日より先であることを書き、7日以内になった朝に掲載判定する。割引率が詳細でも確認できない候補は未確認として次回最初に確認する）。1つの告知に期間が切り替わる複数の回がある場合は期間ごとに別候補として全部記録し、各回に roundTotal（告知内の回総数）、roundRecordedCount（記録した回数）、periodStartIso と periodEndIso（その回の期間）を書く（実施中と開始日が14日以内の回は掲載判定し、14日より先の回は候補として記録して掲載しない判定とし、理由に開始が14日より先であることを書き、14日以内になった朝に掲載判定する。開始前の回は予告掲載し、割引率や対象商品が未発表の回は未確認として次回最初に確認し、予告掲載した回は開始日当日に通常掲載へ切り替える。入口から告知が消えても記録した候補を根拠リンクで再確認する）。対象店舗が未確認の全国・チェーン全体の企画は、公式キャンペーンページの対象店舗一覧リンク、公式対象店舗一覧、決済・アプリ事業者の公式ページ（関係する場合のみ）、チェーン公式店舗ページ、商業施設の店舗ページの順に確認し、確認できた時点で残りは省略してよい。対象店舗確認済みとするのは、半径内の店舗名と住所が対象一覧にある場合、または公式ページに対象範囲が明記され半径内店舗がその範囲に入り、対象外一覧が存在する場合はその一覧にない場合だけとし、確認に使った情報源名とURLを targetStoreCheck に書く。複数店舗の一部だけが対象の場合は対象店舗だけを記録する。確認できない場合は未確認とし、未確認項目と試した情報源名・URLを記録して次回最初に確認する。一部対象外店舗ありという記載だけで落とさない。掲載は実質20%以上、チェーン店のみ、半径内、表示しないお店・非表示照合、根拠リンクの全条件を満たす場合だけとする。同じ店舗・同じ内容・同じ期間の候補は1件に統合し、見つけた入口をすべて entrances に書く。これらの候補も入口ごとの照合と候補内訳に含める。掲載しない場合は reason に理由を書く。未確認は掲載条件のうち確認できていない項目がある場合だけとし、uncheckedItems（確認できていない項目）、triedSources（試した情報源。公式のものを先に試し、見られなかった情報源はその旨も書き、今日の日付 YYYY-MM-DD を含める）を書く。前回の unconfirmedCandidates にある候補は未確認の範囲として最初に確認し、今回の candidates にも必ず判定を付けて入れる。未確認一覧 unconfirmedCandidates はサーバーが最新 records の未確認候補から作るため、unconfirmedCandidates だけに残さない（今回の candidates に入っていない前回未確認は未確認一覧から外れる）。重複した候補はサーバーが統合する。企画期間が終わった未確認候補と、最初に記録した日から7日たっても期間が確認できない未確認候補は、今回の candidates に掲載しない（reason に企画期間終了、または7日たっても期間未確認と書く）として記録し、未確認一覧から外す。ただし新店・閉店の日付未定候補には7日の決まりを適用せず、入口から消えたら外す。入口ごとの候補数と抽出した候補数は entranceCandidateCounts（entrance、url、candidateCount＝入口で数えた候補数、extractedCount＝抽出した候補数、note、kind＝入口の種類、checkedAt＝確認日時、openedUrls＝その入口で開いたURL、headlineCount＝ショップニュース・お知らせ一覧1ページ目の見出し総数、openedDetailCount＝開いた詳細ページ数）に記録して照合し、複数入口で同じ候補を見つけた場合は入口ごとの抽出数には各入口で1件と数えて候補記録は1件にまとめ、差がある場合は入口をもう1回確認し、照合できない差分は未確認として note と uncheckedScope に記録したうえで一覧を保存する（表示しないお店・非表示・重複の照合は保存前に必ず行う）。検索上限120回に達した場合は未処理分を未確認の範囲として記録して次回最初に確認し、確認の優先順位は前回未確認、終了が近いもの、開始が近い予告、割引率が大きいもの、入口の掲載順の順とする。候補数・掲載数・掲載しなかった数・未確認数は candidateCount、listedCandidateCount、rejectedCandidateCount、unconfirmedCandidateCount に記録する（サーバーが candidates の判定から数え直し、saveWatchState の返り値でも返す）。商業施設入口で候補がある場合は、ショップニュース等の詳細ページURLをその入口の openedUrls に含め、候補の entrances にその入口名を書く（候補0件の商業施設入口は、詳細告知がなかった旨を note に書く）。必須種類（週替わり価格・商業施設・飲食チェーン公式・デリバリー・決済連携・試合）の入口はすべて、入口別記録か理由付きの uncheckedEntrances のどちらかに必ず入れる。試合候補は category を event とし、chain にチーム名、title に対戦カード、eventDate（開催日 YYYY-MM-DD）、startTime（開始時刻）、competition（大会名）、matchup（対戦カード）、venueName（会場名）、venueAddress（住所）、distance（中心地点からの距離）、evidenceUrl（根拠リンク）、spectatingEvidence（一般客が会場で観戦できることの根拠）、entrances（入口名）、checkedAt（確認日時）、judgment（判定）、掲載しない場合は reason、未確認の場合は uncheckedItems を記録する。同じ試合は開催日・開始時刻・大会名・対戦カード・会場で1件に統合し、ダブルヘッダーは分ける。非表示にした試合は再表示せず掲載しない理由として記録する。週1回月曜日に試合入口を開いて1か月以内の試合を候補抽出し、毎朝は掲載中試合の延期・中止・会場変更と7日以内の新規発表だけ確認する。更新を終える前に、候補の全件に判定が付いているかと、saveWatchState の返り値 complete が true かを確認する。",
 ...(excludedStores.length > 0
 ? [
 `- 次のお店は利用者が「このお店を表示しない」に切り替えたため、その店舗だけを調べず、載せない：${excludedStores.map((name) => `「${name}」`).join("、")}。単位はその店舗だけであり、同じチェーンの別の店舗は対象外なので、圏内の別の実施店舗で条件を満たす場合はその店舗名で載せてよい。告知にチェーン名だけが書かれている場合も、圏内の実施店舗がこの店舗でないことを確認できれば載せてよい（実施店舗名まで書く）。`,
@@ -932,7 +932,7 @@ centerText
 "- 閉店は新店カテゴリ（new_store）に入れ、title は「閉店」で始める（画面に「閉店」バッジが付く）。isPreview は false とし、detail の先頭に閉店日を書く。閉店日まで表示し、翌日に外す。",
 "- イベントは今日開催のものと今後7日以内に始まるものを通常の項目とし、それより先に始まるものは isPreview=true として入れる。試合は開催日の1か月前から開催日まで掲載し（7日より先は isPreview=true）、終了翌日に外す。延期・中止・会場変更は確認した更新で直すか外す。",
 "- 新店はオープン日の1か月前から isPreview=true として新店カテゴリに入れ、オープン日から1か月間表示する。detail の先頭にオープン日を書く。",
-"- まだ始まっていないセールはセールカテゴリに isPreview=true として入れる。実質20%引き以上の基準は予告にも適用する。",
+"- まだ始まっていないセールはセールカテゴリに isPreview=true として入れる。実質20%引き以上の基準は予告にも適用する。繰り返し規則のセールは開始日が7日以内のものだけ予告掲載し、期間が切り替わる複数の回のセールは開始日が14日以内の回だけ予告掲載する（それより先のものは候補として記録し、掲載しない）。予告掲載した回は開始日当日に isPreview=false の通常掲載へ切り替える。",
 "- 基準を満たすセールが0件の日は、セール0件のまま保存する（無理に埋めない）。",
 "- 各項目に根拠リンク（公式ページ・公式X投稿等のURL）を1つ付ける。リンクのない項目は載せない。割引率・価格・日程は確認できたものだけ書く。公式X由来は公式アカウントの投稿か、公式ページや報道で裏が取れるものだけ載せる。",
 "- 各項目の画像（imageUrl）は、その店・チェーンの公式ロゴにする。新しい店・チェーンが掲載に入る場合は、保存する前に必ず「店名 ロゴ」で検索して公式ロゴを探し、imageUrl に記録するとともに、saveWatchState の storeLogos に店名・ロゴURL・確認日を記録する。storeLogos に記録がある店はそのロゴを使う。公式サイトのロゴを優先し、同じチェーンは同じロゴでよい。同じ運営会社でも店名が違う場合は、それぞれの店名のロゴを分けて探して記録し、別の店名のロゴで代用しない（例：松屋と松のや）。セールの告知画像、商品・料理・看板・外観・メニューの写真、別の店のロゴ、生成画像、期限切れになる署名付きURLは使わない。ロゴを探しても確認できない場合だけ imageUrl を省略して頭文字表示とし、店名・探した日・探した方法を saveWatchState の logoUnconfirmed に未確認として記録する（探さずに省略しない）。logoUnconfirmed にある店が次回も掲載に入る場合は、もう一度ロゴを探し、見つかれば imageUrl と storeLogos に記録して logoUnconfirmed から外す。保存する前に、掲載する全項目について画像（imageUrl）が空の店を洗い出し、storeLogos にも logoUnconfirmed にも記録がない店が残らないようにする。保存後は replaceEdition の返り値 logoMissingStores（画像が空で保存された店名）を確認し、その店名は saveWatchState の logoUnconfirmed に探した日と探した方法を記録する（サーバーも logoUnconfirmed へ自動で記録するが、探した方法は自分で書く）。この再保存でも records の最新記録はそのまま残す。storeLogos に記録がある店は、imageUrl を省略してもサーバーがそのロゴを使う。画像はサーバーが取得し、余白を切り取って保存する。",
@@ -1156,6 +1156,16 @@ venueAddress: z.string().trim().max(500).default(""),
 distance: z.string().trim().max(100).default(""),
 spectatingEvidence: z.string().trim().max(500).default(""),
 checkedAt: z.string().trim().max(30).default(""),
+/** Recurring rule as written on the detail page （毎週○曜日、毎月○日等）; empty for non-recurring plans. A recurring candidate records the next run's period computed from the rule in periodStartIso/periodEndIso: listed normally while running, as a preview before it starts, and only recorded (not listed) while its start is more than 7 days away. */
+recurrenceRule: z.string().trim().max(300).default(""),
+/** This candidate's period start/end (YYYY-MM-DD): the next run computed from recurrenceRule, or this round's period when one announcement switches periods across rounds. */
+periodStartIso: z.string().trim().max(20).default(""),
+periodEndIso: z.string().trim().max(20).default(""),
+/** When one announcement has several rounds with switching periods, each round is its own candidate: roundTotal is the announcement's round count and roundRecordedCount how many rounds were recorded. Rounds running or starting within 14 days are judged for listing; later rounds are only recorded until they come within 14 days. 0 when not a multi-round announcement. */
+roundTotal: z.number().int().min(0).max(1000).default(0),
+roundRecordedCount: z.number().int().min(0).max(1000).default(0),
+/** For a nationwide / chain-wide plan whose target stores were unconfirmed: the source name and URL used to confirm them (official target-store list link, official target-store list, payment/app operator official page when relevant, chain official store page, commercial-facility store page, checked in that order, stopping once confirmed). Confirmed only when a store in radius (name and address) is on the target list, or the official page states the target scope, the in-radius store falls in it, and it is absent from any exclusion list. */
+targetStoreCheck: z.string().trim().max(1000).default(""),
 });
 
 /** One morning-refresh run record, including every extracted candidate and its judgment. */
@@ -1192,6 +1202,9 @@ kind: z.string().trim().max(100).default(""),
 checkedAt: z.string().trim().max(30).default(""),
 /** URLs opened for this entrance (first page, further pages, detail pages); opening pages does not count toward the 120 web-search cap. */
 openedUrls: z.array(z.string().trim().min(1).max(2000)).max(300).default([]),
+/** Commercial-facility shop-news / notices list: total headlines on the first page and how many detail pages were opened. Every headline's detail page is opened without filtering by wording; unopened headlines are recorded unconfirmed in note and the record's uncheckedScope. -1 when not recorded (entrances other than a shop-news / notices list). */
+headlineCount: z.number().int().min(-1).max(100000).default(-1),
+openedDetailCount: z.number().int().min(-1).max(100000).default(-1),
 }),
 )
 .max(300)
@@ -1415,6 +1428,15 @@ venueAddress: pick(base.venueAddress, next.venueAddress),
 distance: pick(base.distance, next.distance),
 spectatingEvidence: pick(base.spectatingEvidence, next.spectatingEvidence),
 checkedAt: pick(base.checkedAt, next.checkedAt),
+recurrenceRule: pick(base.recurrenceRule, next.recurrenceRule),
+periodStartIso: pick(base.periodStartIso, next.periodStartIso),
+periodEndIso: pick(base.periodEndIso, next.periodEndIso),
+roundTotal: Math.max(base.roundTotal, next.roundTotal),
+roundRecordedCount: Math.max(
+base.roundRecordedCount,
+next.roundRecordedCount,
+),
+targetStoreCheck: pick(base.targetStoreCheck, next.targetStoreCheck),
 };
 }
 
@@ -2471,10 +2493,56 @@ reasons.push(
 `入口「${count.entrance}」の抽出数${count.extractedCount}が候補数${count.candidateCount}を超えています。`,
 );
 }
-if (count.candidateCount !== count.extractedCount && !count.note) {
+if (
+count.candidateCount !== count.extractedCount &&
+!count.note.includes("未確認")
+) {
 reasons.push(
-`入口「${count.entrance}」の候補数${count.candidateCount}と抽出数${count.extractedCount}の差の理由（note）がありません。`,
+`入口「${count.entrance}」の候補数${count.candidateCount}と抽出数${count.extractedCount}の差分が、未確認としてnoteに記録されていません。照合できない差分は未確認として記録したうえで保存してください。`,
 );
+}
+// Shop-news / notices lists: every first-page headline's detail
+// page is opened without filtering by wording, so the headline
+// total and opened-detail count are recorded per entrance and the
+// opened detail URLs are all in openedUrls. Headlines left
+// unopened (search cap etc.) are recorded unconfirmed and checked
+// first next run; that record is what lets the edition save.
+const isShopNewsList =
+count.kind.includes("商業施設") &&
+/ショップニュース|お知らせ|shopnews/.test(
+`${count.entrance} ${count.url}`,
+);
+if (isShopNewsList || count.headlineCount >= 0 || count.openedDetailCount >= 0) {
+if (count.headlineCount < 0 || count.openedDetailCount < 0) {
+reasons.push(
+`商業施設入口「${count.entrance}」に見出し総数（headlineCount）と開いた詳細ページ数（openedDetailCount）が記録されていません。ショップニュース・お知らせ一覧1ページ目の見出しは語句で絞らず詳細ページをすべて開いてください。`,
+);
+} else {
+if (count.openedDetailCount > count.headlineCount) {
+reasons.push(
+`商業施設入口「${count.entrance}」の開いた詳細ページ数${count.openedDetailCount}が見出し総数${count.headlineCount}を超えています。`,
+);
+}
+const detailUrls = new Set(
+count.openedUrls.filter((url) => url !== count.url),
+);
+if (detailUrls.size < count.openedDetailCount) {
+reasons.push(
+`商業施設入口「${count.entrance}」で開いた詳細ページのURLがopenedUrlsに${detailUrls.size}件しかなく、開いた詳細ページ数${count.openedDetailCount}と合いません。開いた詳細ページのURLを全部記録してください。`,
+);
+}
+if (
+count.openedDetailCount < count.headlineCount &&
+!(
+count.note.includes("未確認") &&
+record.uncheckedScope.includes("未確認")
+)
+) {
+reasons.push(
+`商業施設入口「${count.entrance}」は見出し${count.headlineCount}件中${count.openedDetailCount}件しか詳細ページを開いていません。開けなかった見出しを未確認としてnoteとuncheckedScopeに記録し、次回最初に開いてください。`,
+);
+}
+}
 }
 if (count.kind.includes("商業施設")) {
 if (count.candidateCount > 0) {
@@ -2562,6 +2630,108 @@ reasons.push(
 `${label}の試した情報源（triedSources）に今回の日付${expectedDateIso}を含む再確認記録がありません。`,
 );
 }
+}
+}
+for (const candidate of record.candidates) {
+const label = `候補「${candidate.chain} ${candidate.title}」`;
+const validDate = (value: string) =>
+/^\d{4}-\d{2}-\d{2}$/.test(value) &&
+!Number.isNaN(Date.parse(`${value}T00:00:00Z`));
+const daysAfter = (value: string) =>
+Math.round(
+(Date.parse(`${value}T00:00:00Z`) -
+Date.parse(`${expectedDateIso}T00:00:00Z`)) /
+86400000,
+);
+// Recurring plans: the rule and the next run's period computed
+// from it are recorded; a run starting more than 7 days away is
+// only recorded and judged on the morning it comes within 7 days.
+if (candidate.recurrenceRule) {
+if (
+!validDate(candidate.periodStartIso) ||
+!validDate(candidate.periodEndIso) ||
+candidate.periodEndIso < candidate.periodStartIso
+) {
+reasons.push(
+`${label}に繰り返し規則（${candidate.recurrenceRule}）から計算した直近の実施期間（periodStartIso・periodEndIso）が記録されていません。`,
+);
+} else if (
+candidate.judgment === "掲載する" &&
+daysAfter(candidate.periodStartIso) > 7
+) {
+reasons.push(
+`${label}は繰り返しの開始日${candidate.periodStartIso}が7日より先のため、候補として記録し、7日以内になった朝に掲載判定してください。`,
+);
+}
+}
+// Multi-round announcements: every round is its own candidate
+// with the announcement's round total and recorded round count;
+// a round starting more than 14 days away is only recorded.
+if (candidate.roundTotal > 0) {
+if (
+candidate.roundRecordedCount <= 0 ||
+candidate.roundRecordedCount > candidate.roundTotal
+) {
+reasons.push(
+`${label}に告知内の回総数（roundTotal=${candidate.roundTotal}）と記録した回数（roundRecordedCount）が正しく記録されていません。`,
+);
+}
+if (
+candidate.roundRecordedCount < candidate.roundTotal &&
+!record.uncheckedScope.includes("未確認")
+) {
+reasons.push(
+`${label}は告知内の回${candidate.roundTotal}件中${candidate.roundRecordedCount}件しか記録されていません。未処理の回を未確認の範囲（uncheckedScope）に記録し、次回最初に確認してください。`,
+);
+}
+if (!validDate(candidate.periodStartIso)) {
+reasons.push(
+`${label}にその回の開始日（periodStartIso）が記録されていません。`,
+);
+} else if (
+candidate.judgment === "掲載する" &&
+daysAfter(candidate.periodStartIso) > 14
+) {
+reasons.push(
+`${label}は開始日${candidate.periodStartIso}が14日より先の回のため、候補として記録し、14日以内になった朝に掲載判定してください。`,
+);
+}
+}
+// Nationwide / chain-wide plans: a listed candidate that claims
+// target-store confirmation records the source name and URL used;
+// an unconfirmed target-store candidate records the sources tried
+// with their URLs, so it is checked first next run instead of
+// being dropped on a 一部対象外 note alone.
+if (
+candidate.judgment === "掲載する" &&
+candidate.targetStoreCheck &&
+!/https?:\/\/\S+/.test(candidate.targetStoreCheck)
+) {
+reasons.push(
+`${label}の対象店舗確認（targetStoreCheck）に確認に使った情報源のURLがありません。`,
+);
+}
+if (
+candidate.judgment === "掲載する" &&
+/対象店舗確認済み/.test(
+`${candidate.radiusJudgment} ${candidate.condition}`,
+) &&
+!/https?:\/\/\S+/.test(candidate.targetStoreCheck)
+) {
+reasons.push(
+`${label}は対象店舗確認済みとしていますが、確認に使った情報源名とURL（targetStoreCheck）が記録されていません。`,
+);
+}
+if (
+candidate.judgment === "未確認" &&
+candidate.uncheckedItems.some((item) => item.includes("対象店舗")) &&
+!candidate.triedSources.some((source) =>
+/https?:\/\/\S+/.test(source),
+)
+) {
+reasons.push(
+`${label}は対象店舗が未確認ですが、試した情報源名とURL（triedSources）が記録されていません。公式対象店舗一覧等を決めた順に確認し、試した情報源をURL付きで記録してください。`,
+);
 }
 }
 for (const previous of previousUnconfirmed) {
@@ -2722,7 +2892,21 @@ if (args.items.length === 0) {
 throw new Error("項目が0件のため保存しませんでした");
 }
 const isExcludedItem = await loadExcludedItemMatcher(ctx);
-const keptItems = args.items.filter((item) => !isExcludedItem(item.store));
+// Excluded-store, hidden-item (filtered again on read so restoring
+// brings the item back), and duplicate checks always run before
+// saving, even when a candidate-count difference was recorded
+// unconfirmed: the same category + store + title + detail is one
+// item, however many entrances it was found at.
+const seenItemKeys = new Set<string>();
+const keptItems = args.items.filter((item) => {
+if (isExcludedItem(item.store)) return false;
+const key = [item.category, item.store, item.title, item.detail].join(
+"\u0000",
+);
+if (seenItemKeys.has(key)) return false;
+seenItemKeys.add(key);
+return true;
+});
 const droppedExcluded = args.items.length - keptItems.length;
 if (keptItems.length === 0) {
 throw new Error("表示しないお店の項目だけのため保存しませんでした");
@@ -3008,7 +3192,7 @@ state: args.view === "candidateBreakdown" ? null : state,
 
 saveWatchState: defineAction({
 description:
-"Saves the whole news-centered sale-watch record set (watch chains, sale candidates, unconfirmed candidates, chain-check remainders, unchecked scope, previous condition with target municipalities, nationwide and regional patrol lists with entrance URLs, official logos recorded per store name, stores whose logo is unconfirmed, refresh records with every extracted candidate and its judgment), replacing the previous set. The morning refresh saves this before replaceEdition on every run, including runs stopped by a search rate limit, and only calls replaceEdition once the response complete is true; incompleteReasons names what is missing (required entrance kinds 週替わり価格・商業施設・飲食チェーン公式・デリバリー・決済連携・試合 not opened, listed match candidates missing date/start time/competition/matchup/venue/address/distance/spectating evidence/entrance/checked time, entrances neither checked nor recorded unchecked with a reason, commercial-facility detail pages not opened, candidates without judgment evidence, previous unconfirmed candidates not re-judged, unconfirmed candidates without that day's tried-sources record). The latest record's checkedAt is stamped by the server with the save time (Asia/Tokyo) when a changed record for today is saved, so the candidate breakdown shows that run's time. Saved patrol entrances and records are merged, not erased, by a partial or stale save (entrances only leave through the monthly review or a regional rebuild, signalled by a newer lastMonthlyReviewDateIso / regionalBuiltAt or changed target municipalities). Logo records (storeLogos and logoUnconfirmed) merge by store name with the saved ones, and a store recorded in storeLogos is removed from logoUnconfirmed. Unconfirmed candidates are derived from the latest record's 未確認 candidates (previous unconfirmed candidates must be re-judged into that record's candidates; ones judged 掲載する/掲載しない or left out leave the unconfirmed list, and duplicates merge), candidate tallies are recounted from the candidate list so they always match the breakdown, an emptied records set does not erase the saved breakdown, and the response returns the tallies for checking.",
+"Saves the whole news-centered sale-watch record set (watch chains, sale candidates, unconfirmed candidates, chain-check remainders, unchecked scope, previous condition with target municipalities, nationwide and regional patrol lists with entrance URLs, official logos recorded per store name, stores whose logo is unconfirmed, refresh records with every extracted candidate and its judgment), replacing the previous set. The morning refresh saves this before replaceEdition on every run, including runs stopped by a search rate limit, and only calls replaceEdition once the response complete is true; incompleteReasons names what is missing (required entrance kinds 週替わり価格・商業施設・飲食チェーン公式・デリバリー・決済連携・試合 not opened, listed match candidates missing date/start time/competition/matchup/venue/address/distance/spectating evidence/entrance/checked time, entrances neither checked nor recorded unchecked with a reason, commercial-facility detail pages not opened (shop-news / notices lists record headlineCount and openedDetailCount per entrance with every opened detail URL, unopened headlines recorded unconfirmed), recurring candidates without the rule and next period computed from it or listed while starting more than 7 days away, multi-round candidates without roundTotal / roundRecordedCount or listed while starting more than 14 days away, target-store confirmation without the source name and URL in targetStoreCheck, unconfirmed target-store candidates without tried sources with URLs, candidates without judgment evidence, previous unconfirmed candidates not re-judged, unconfirmed candidates without that day's tried-sources record; an entrance candidate/extracted count difference recorded unconfirmed in the entrance note still saves). The latest record's checkedAt is stamped by the server with the save time (Asia/Tokyo) when a changed record for today is saved, so the candidate breakdown shows that run's time. Saved patrol entrances and records are merged, not erased, by a partial or stale save (entrances only leave through the monthly review or a regional rebuild, signalled by a newer lastMonthlyReviewDateIso / regionalBuiltAt or changed target municipalities). Logo records (storeLogos and logoUnconfirmed) merge by store name with the saved ones, and a store recorded in storeLogos is removed from logoUnconfirmed. Unconfirmed candidates are derived from the latest record's 未確認 candidates (previous unconfirmed candidates must be re-judged into that record's candidates; ones judged 掲載する/掲載しない or left out leave the unconfirmed list, and duplicates merge), candidate tallies are recounted from the candidate list so they always match the breakdown, an emptied records set does not erase the saved breakdown, and the response returns the tallies for checking.",
 request: z.object({ state: watchStateSchema }),
 response: z.object({
 watchChains: z.number().int(),
@@ -3267,7 +3451,7 @@ requiredEntrances,
 
 refreshDeals: defineAction({
 description:
-"Starts the 6am refresh (does nothing before the tutorial is done): an agent first opens the first page of each nationwide patrol entrance (coupon and プライチ roundups, gourmet news, payment campaign pages, flyer aggregators for the target municipalities) and searches the fixed words including 特別価格, 円引き, and お得, then searches by municipality, for effective-20%-or-more chain sales; every candidate on a patrol entrance's first page (plans mentioning 割引/半額/%OFF/プライチ/還元/無料/特別価格/特価/値下げ/お得/円引き/増量/ポイント倍/セール/祭り/キャンペーン, even without a rate or regular price) is recorded before filtering, per-entrance candidate counts are reconciled, and each candidate is judged 掲載する/掲載しない/未確認, with unconfirmed ones (unconfirmed items, sources tried, first-recorded date) checked first next run and dropped when the plan ends or its period stays unconfirmed for 7 days; it checks each implementing store is within the saved radius (delivery by delivery area, payment coupons by usable stores in radius), and places items in the sale/event/new-store tabs; recorded entrances of the kinds 週替わり価格, 商業施設, 飲食チェーン公式, デリバリー, and 決済連携 are also opened every morning (existing entrances kept, new ones added from target municipalities, facilities in radius, the chain watch list, and payment/delivery official campaign pages; commercial-facility new-store, relocation, renewal, and closure notices are recorded as candidates every morning, with undated ones kept unconfirmed until they leave the entrance); new stores, closures (shown as 閉店 in the new-store tab), and events are also checked once a week on Mondays through the regional patrol list (号外NET, regional media, 食べログ new openings, 開店閉店マップ, 全国開店図鑑, commercial facilities, municipality and tourism event pages, and Instagram topic search without an account connection — municipality name plus イベント/マルシェ/新店/オープン/閉店 and regional hashtags, last 7 days, discovery only, with posts the search does not return recorded as unconfirmed); events cover chain stores and commercial facilities themselves plus local markets such as マルシェ and 軽トラ市 and matches （試合）: a match the general public can watch at the venue, with date, start time, and venue address confirmed within the radius, is listed from one month before the match until the match day and removed the next day (practice, closed, stream-only, and unknown-venue matches are not listed; postponements, cancellations, and venue changes are fixed or removed in the run that confirms them). Match entrances (stadiums, arenas, gymnasiums in radius, their home teams, sports federations, municipality/tourism official schedules; near Iwata the Jubilo Iwata official site) are recorded in the regional patrol list by name and URL, opened every Monday to extract matches within one month, while each morning only checks listed matches for postponement/cancellation/venue change and newly announced matches within 7 days; every match candidate records date, start time, competition, matchup, venue name, address, distance, evidence link, spectating evidence, entrance name, checked time, and judgment (reason or unconfirmed items), the same match merges on date + start time + competition + matchup + venue with doubleheaders kept separate, hidden matches are never re-listed, and unconfirmed ones are checked first next run. Events are otherwise listed only when the date and venue address are confirmed within the radius, sourced from the organizer's official page, municipality/tourism pages, or regional media (never an Instagram post), with a periodic market whose next date is two or more months away recorded but not listed until the Monday check near its date. When the patrol list is empty or a required kind is missing (nationwide coupon/gourmet/payment/flyer sources, 週替わり価格, 商業施設, 飲食チェーン公式, デリバリー, 決済連携, regional new-store/event entrances, 試合 match entrances), the first refresh creates the list first — entrance name, URL, kind, categories, and nationwide/regional scope saved, URL-unconfirmed entrances recorded unconfirmed and checked first next run, updating only from municipality searches and created entrances until creation finishes, never using stale regional entrances; a place/radius change rebuilds it the same way (match entrances added/removed by radius by the next Monday check, regional list rebuilt when the target municipalities change, monthly review also checking match entrance URLs, home grounds, and venue changes). When the combination of target municipalities overlapping the radius circle changes, the regional list is rebuilt by the next Monday check; until then only the nationwide patrol and municipality searches run. The patrol lists are reviewed on the first Monday of each month. No store list is built. The required entrances are seeded into the patrol list before the run and named in its assignment together with the previous unconfirmed candidates; the run saves the candidate breakdown through saveWatchState first (opened URLs, checked time, per-entrance candidate/extracted counts, every candidate's judgment; commercial-facility detail pages opened for tenant sales and new stores) and only then saves items through replaceEdition, which rejects the edition while the breakdown is incomplete, so a run that skips the entrances or the breakdown does not complete. The previous edition stays visible until the new one arrives.",
+"Starts the 6am refresh (does nothing before the tutorial is done): an agent first opens the first page of each nationwide patrol entrance (coupon and プライチ roundups, gourmet news, payment campaign pages, flyer aggregators for the target municipalities) and searches the fixed words including 特別価格, 円引き, and お得, then searches by municipality, for effective-20%-or-more chain sales; every candidate on a patrol entrance's first page (plans mentioning 割引/半額/%OFF/プライチ/還元/無料/特別価格/特価/値下げ/お得/円引き/増量/ポイント倍/セール/祭り/キャンペーン, even without a rate or regular price) is recorded before filtering, per-entrance candidate counts are reconciled, and each candidate is judged 掲載する/掲載しない/未確認, with unconfirmed ones (unconfirmed items, sources tried, first-recorded date) checked first next run and dropped when the plan ends or its period stays unconfirmed for 7 days; it checks each implementing store is within the saved radius (delivery by delivery area, payment coupons by usable stores in radius), and places items in the sale/event/new-store tabs; recorded entrances of the kinds 週替わり価格, 商業施設, 飲食チェーン公式, デリバリー, and 決済連携 are also opened every morning (existing entrances kept, new ones added from target municipalities, facilities in radius, the chain watch list, and payment/delivery official campaign pages; commercial-facility new-store, relocation, renewal, and closure notices are recorded as candidates every morning, with undated ones kept unconfirmed until they leave the entrance); new stores, closures (shown as 閉店 in the new-store tab), and events are also checked once a week on Mondays through the regional patrol list (号外NET, regional media, 食べログ new openings, 開店閉店マップ, 全国開店図鑑, commercial facilities, municipality and tourism event pages, and Instagram topic search without an account connection — municipality name plus イベント/マルシェ/新店/オープン/閉店 and regional hashtags, last 7 days, discovery only, with posts the search does not return recorded as unconfirmed); events cover chain stores and commercial facilities themselves plus local markets such as マルシェ and 軽トラ市 and matches （試合）: a match the general public can watch at the venue, with date, start time, and venue address confirmed within the radius, is listed from one month before the match until the match day and removed the next day (practice, closed, stream-only, and unknown-venue matches are not listed; postponements, cancellations, and venue changes are fixed or removed in the run that confirms them). Match entrances (stadiums, arenas, gymnasiums in radius, their home teams, sports federations, municipality/tourism official schedules; near Iwata the Jubilo Iwata official site) are recorded in the regional patrol list by name and URL, opened every Monday to extract matches within one month, while each morning only checks listed matches for postponement/cancellation/venue change and newly announced matches within 7 days; every match candidate records date, start time, competition, matchup, venue name, address, distance, evidence link, spectating evidence, entrance name, checked time, and judgment (reason or unconfirmed items), the same match merges on date + start time + competition + matchup + venue with doubleheaders kept separate, hidden matches are never re-listed, and unconfirmed ones are checked first next run. Events are otherwise listed only when the date and venue address are confirmed within the radius, sourced from the organizer's official page, municipality/tourism pages, or regional media (never an Instagram post), with a periodic market whose next date is two or more months away recorded but not listed until the Monday check near its date. When the patrol list is empty or a required kind is missing (nationwide coupon/gourmet/payment/flyer sources, 週替わり価格, 商業施設, 飲食チェーン公式, デリバリー, 決済連携, regional new-store/event entrances, 試合 match entrances), the first refresh creates the list first — entrance name, URL, kind, categories, and nationwide/regional scope saved, URL-unconfirmed entrances recorded unconfirmed and checked first next run, updating only from municipality searches and created entrances until creation finishes, never using stale regional entrances; a place/radius change rebuilds it the same way (match entrances added/removed by radius by the next Monday check, regional list rebuilt when the target municipalities change, monthly review also checking match entrance URLs, home grounds, and venue changes). When the combination of target municipalities overlapping the radius circle changes, the regional list is rebuilt by the next Monday check; until then only the nationwide patrol and municipality searches run. The patrol lists are reviewed on the first Monday of each month. No store list is built. The required entrances are seeded into the patrol list before the run and named in its assignment together with the previous unconfirmed candidates; the run saves the candidate breakdown through saveWatchState first (opened URLs, checked time, per-entrance candidate/extracted counts, every candidate's judgment; commercial-facility detail pages opened for tenant sales and new stores; shop-news / notices headlines all opened without wording filters with headline and opened-detail counts recorded, recurring plans judged from the next period computed from their rule within 7 days, multi-round announcements recorded round by round and judged within 14 days, nationwide target stores confirmed from official lists in a fixed order with the source recorded) and only then saves items through replaceEdition, which rejects the edition while the breakdown is incomplete, so a run that skips the entrances or the breakdown does not complete. The previous edition stays visible until the new one arrives.",
 request: z.object({}),
 response: z.object({ status: refreshStatusSchema}),
 async handler(ctx) {
