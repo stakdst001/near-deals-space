@@ -224,17 +224,18 @@ return DEFAULT_UI;
 // detail is one line of "・"-separated segments, e.g.
 // "12/2〜12/13・お値段そのまま50%増量・明日終了". The state words in it
 // (明日終了 / 本日開催 etc.) stay in the stored data; for display they are
-// removed from the text, and 本日終了 instead appears as a small round
-// badge holding only that word under the logo (see periodUrgency).
-// 明日終了 has no badge and is not shown. The period and notes never
-// go inside the badge.
+// removed from the text, and 本日終了 instead appears as a
+// small round badge holding only that word under the logo (see
+// periodUrgency). 明日終了 has no badge (abolished 2026-12-18); the word
+// stays in the stored data for the ending-date reading. The period and
+// notes never go inside the badge.
 // The date/period segments are split out onto their own line.
 const BADGE_SEGMENT_RE =
 /(?:本日開催中|本日開催|今日開催|明日開催|明後日開催|明日終了|明後日終了|本日終了|今日終了|本日開始|今日開始)(?:予定)?/g;
 
 // Whether the period ends today, from the state words in detail. This
-// only picks the small red 本日終了 badge under the logo; 明日終了 has
-// no badge. The period text itself stays plain bold.
+// only picks the small red 本日終了 badge under the logo; the period
+// text itself stays plain bold. 明日終了 gets no badge.
 function periodUrgency(detail: string): "today" | null {
 if (/(?:今日|本日)(?:終了|まで)/.test(detail)) return "today";
 return null;
@@ -1758,7 +1759,13 @@ className="flex min-h-[max(2.75rem,44px)] items-center gap-2 px-1 py-1"
 </span>
 {(row.title || row.detail) && (
 <span className="block break-words text-sm leading-[1.5] text-[var(--dim)]">
-{formatDisplayText(row.title || row.detail, edition?.dateIso).replace(/・?明日終了/g, "")}
+{/* 明日終了 has no badge and is not shown as text either;
+the stored detail keeps the word for the expiry reading. */}
+{formatDisplayText(
+row.title ||
+row.detail.replace(/・?明日終了/g, ""),
+edition?.dateIso,
+)}
 </span>
 )}
 </span>
@@ -2638,8 +2645,8 @@ const { period, description } = parseDetail(displayDetail);
 const deal = extractDeal(displayTitle, description, period);
 const urgency = periodUrgency(item.detail);
 // The period itself is always plain bold text, however long it is.
-// Ending today is shown only by a small round badge holding just
-// 「本日終了」, stacked below the logo
+// Ending today is shown only by a small round badge
+// holding just 「本日終了」, stacked below the logo
 // (with 予告); the period and notes never go
 // inside the badge (a long period wrapped into a big pink oval when
 // the whole period was the pill).
@@ -2648,10 +2655,15 @@ const periodClass =
 const urgencyBadgeClass =
 "inline-flex w-full shrink-0 items-center justify-center whitespace-nowrap rounded-full border border-[#e0311e]/50 bg-[#ffd9d2] py-0.5 text-xs font-bold leading-[1.5] text-[#8f1d12]";
 // Store-limited sales （当該店舗限定） name the store in the headline:
-// 「セール内容や商品【店舗名】」. Other items show no store name (the
-// logo identifies the chain). The stored title never carries it.
-const headline =
-item.isStoreLimited && !deal.title.includes(`【${displayStore}】`)
+// 「セール内容や商品【店舗名】」. Sale and event items otherwise show
+// no store name (the logo identifies the chain). New-store items
+// (closings included) show the store name itself in bold and no
+// content line: store, opening/closing date, and address only.
+// The stored title never carries the store name.
+const isNewStore = item.category === "new_store";
+const headline = isNewStore
+? displayStore
+: item.isStoreLimited && !deal.title.includes(`【${displayStore}】`)
 ? `${deal.title.trim()}【${displayStore}】`
 : deal.title;
 
@@ -2670,7 +2682,9 @@ item.category === "new_store" && item.title.includes("閉店");
 // Notes and address on separate rows; tapping the address opens
 // Google Maps for that store at that address, while tapping
 // anywhere else on the card opens the source link.
-const { address, notes } = splitAddressNotes(deal.description);
+const { address, notes: rawNotes } = splitAddressNotes(deal.description);
+// New-store cards carry no content or notes: store, date, address.
+const notes = isNewStore ? "" : rawNotes;
 const mapsUrl = address
 ? `https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(`${item.store} ${address}`)}`
 : null;
@@ -2744,12 +2758,14 @@ on separate rows at the bottom edge (see CARD_GRID_CLASS). */}
 <span className="pointer-events-none flex min-w-0 flex-col">
 <span className="grid grid-cols-[50fr_26fr] items-start gap-x-[3.8%]">
 <span className="min-w-0">
-{/* Content / period, all starting at the same left edge. The
-store name is not shown (the logo identifies the store), except
-a store-limited sale, whose headline ends with 【店舗名】; the
-sale content / product takes the store name's former font.
-The price or discount sits large on the right and is taken out
-of the content, so it is never shown twice. */}
+{/* Content / period, all starting at the same left edge. Sale
+and event cards show no store name (the logo identifies the
+store), except a store-limited sale, whose headline ends with
+【店舗名】; the sale content / product takes the store name's
+former font. New-store cards show the store name in bold with
+no content line. The price or discount sits large on the
+right and is taken out of the content, so it is never shown
+twice. */}
 {(headline || pinnedToTop) && (
 <span className="flex flex-wrap items-center gap-x-2 gap-y-1">
 {headline && (
@@ -2760,7 +2776,7 @@ of the content, so it is never shown twice. */}
 {pinnedToTop && <PinnedBadge />}
 </span>
 )}
-{(deal.period.length > 0 || isClosing) && (
+{deal.period.length > 0 && (
 <span
 className={`${headline || pinnedToTop ? "mt-1 " : ""}flex flex-wrap items-center gap-x-2 gap-y-1`}
 >
@@ -2776,7 +2792,6 @@ className={periodClass}
 ))}
 </span>
 )}
-{isClosing && <Badge variant="secondary">閉店</Badge>}
 </span>
 )}
 </span>
@@ -2787,7 +2802,7 @@ at a readable size instead of shrinking or widening the area. */}
 className="min-w-0 pt-0.5 text-right"
 style={{ containerType: "inline-size" }}
 >
-{deal.main && (
+{!isNewStore && deal.main && (
 <span
 className="block break-words font-black leading-[1.15] tabular-nums text-[var(--danger)] [overflow-wrap:anywhere]"
 style={{ fontSize: fitPriceFontSize(deal.main, 1.9, 14) }}
@@ -2795,7 +2810,7 @@ style={{ fontSize: fitPriceFontSize(deal.main, 1.9, 14) }}
 {deal.main}
 </span>
 )}
-{deal.sub && (
+{!isNewStore && deal.sub && (
 <span
 className="mt-0.5 block break-words font-bold leading-[1.4] tabular-nums text-[var(--dim)] [overflow-wrap:anywhere]"
 style={{ fontSize: fitPriceFontSize(deal.sub, 1, 12) }}

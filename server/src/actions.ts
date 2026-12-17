@@ -355,13 +355,35 @@ ctx: Ctx,
 imageUrl: string,
 kind: "logo" | "photo",
 ): Promise<{ key: string; trimmed: boolean } | null> {
-for (let attempt = 0; attempt < 2; attempt += 1) {
+for (let attempt = 0; attempt < 3; attempt += 1) {
 try {
 const response = await fetch(imageUrl, {
-headers: { "user-agent": "Mozilla/5.0 (compatible; MuseSpace/1.0)" },
+headers: {
+"user-agent": "Mozilla/5.0 (compatible; MuseSpace/1.0)",
+accept: "image/png,image/jpeg,image/gif,image/webp,image/*;q=0.5",
+},
 signal: AbortSignal.timeout(15000),
 });
-if (!response.ok) return null;
+if (!response.ok) {
+// A recorded logo URL can be refused transiently (429 from a
+// host hit by many parallel logo fetches, 5xx, timeouts at the
+// edge). Returning null on the first refusal is how ピザーラ
+// kept a storeLogos record but no image: retry those statuses
+// with backoff instead of treating them as a dead URL.
+const retryable =
+response.status === 408 ||
+response.status === 425 ||
+response.status === 429 ||
+response.status >= 500;
+if (!retryable || attempt === 2) return null;
+const retryAfter = Number(response.headers.get("retry-after"));
+const waitMs =
+Number.isFinite(retryAfter) && retryAfter > 0
+? Math.min(retryAfter * 1000, 5000)
+: 600 * (attempt + 1);
+await new Promise((resolve) => setTimeout(resolve, waitMs));
+continue;
+}
 const contentType = (response.headers.get("content-type") ?? "")
 .split(";")[0]
 ?.trim()
@@ -375,9 +397,6 @@ for (let i = 0; i < imageUrl.length; i += 1) {
 hash = ((hash << 5) + hash + imageUrl.charCodeAt(i)) >>> 0;
 }
 if (kind === "logo") {
-// Margin trimming runs in the privileged host handler (image
-// decoding is host-only). Without a privileged host it throws and
-// the original bytes are stored below instead of failing the save.
 try {
 const input = new Uint8Array(bytes);
 let binary = "";
@@ -406,10 +425,38 @@ const key = `deal-img/v2/${kind}-${hash.toString(16)}.${ext}`;
 await ctx.blobs.put(key, bytes, { contentType });
 return { key, trimmed: false };
 } catch {
-// retry once below
+if (attempt === 2) return null;
+await new Promise((resolve) =>
+setTimeout(resolve, 600 * (attempt + 1)),
+);
 }
 }
 return null;
+}
+
+/**
+ * Fetches logo URLs a few at a time. Firing every listed store's
+ * logo fetch at once (50+ parallel requests, many to the same
+ * host) invites 429 refusals that leave recorded logos imageless.
+ */
+async function fetchLogosLimited(
+ctx: Ctx,
+urls: string[],
+): Promise<Map<string, { key: string; trimmed: boolean } | null>> {
+const fetched = new Map<string, { key: string; trimmed: boolean } | null>();
+let next = 0;
+const workers = Array.from(
+{ length: Math.min(4, urls.length) },
+async () => {
+while (next < urls.length) {
+const url = urls[next];
+next += 1;
+if (url) fetched.set(url, await fetchImageToBlob(ctx, url, "logo"));
+}
+},
+);
+await Promise.all(workers);
+return fetched;
 }
 
 /**
@@ -473,16 +520,26 @@ imageBlobKey: string | null;
 }>,
 dateIso: string,
 ): Promise<string[]> {
-const missing = [
-...new Set(
-entries.filter((entry) => !entry.imageBlobKey).map((entry) => entry.store),
-),
-];
+const missingEntries = entries.filter((entry) => !entry.imageBlobKey);
+const missing = [...new Set(missingEntries.map((entry) => entry.store))];
 const state = await loadWatchState(ctx);
 let changed = false;
 for (const entry of entries) {
 if (entry.imageBlobKey && entry.imageUrl) {
-if (!recordedLogoUrl(state, entry.store)) {
+// Record the URL that actually fetched, updating a stale
+// recorded URL for the same store/chain instead of leaving
+// the dead one in storeLogos to fail again next time.
+let recorded = false;
+for (const logo of state.storeLogos) {
+if (!logoRecordMatches(logo.store, entry.store)) continue;
+recorded = true;
+if (logo.logoUrl !== entry.imageUrl) {
+logo.logoUrl = entry.imageUrl;
+logo.confirmedAtIso = dateIso;
+changed = true;
+}
+}
+if (!recorded) {
 state.storeLogos.push({
 store: entry.store,
 logoUrl: entry.imageUrl,
@@ -498,17 +555,28 @@ if (state.logoUnconfirmed.length !== before) changed = true;
 }
 }
 for (const store of missing) {
-const hasRecord =
-recordedLogoUrl(state, store) !== null ||
-state.logoUnconfirmed.some((unconfirmed) =>
+// A store saved with no image is recorded in logoUnconfirmed
+// even when storeLogos already holds a URL for it: that URL's
+// fetch just failed, so the logo is unconfirmed in effect.
+// Skipping this because a record existed is how ピザーラ
+// stayed imageless with nothing flagging it for the next run.
+const failedUrl =
+missingEntries.find((entry) => entry.store === store)?.imageUrl ??
+recordedLogoUrl(state, store);
+const note = failedUrl
+? `ロゴ取得失敗：記録済みロゴURL（${failedUrl}）を取得できず画像が空で保存された。次回掲載時に別の公式ロゴURLを探して差し替える`
+: "画像が空のまま保存されたため未確認として記録。次回掲載時に公式ロゴを探す";
+const existing = state.logoUnconfirmed.find((unconfirmed) =>
 logoRecordMatches(unconfirmed.store, store),
 );
-if (!hasRecord) {
-state.logoUnconfirmed.push({
-store,
-searchedAtIso: dateIso,
-note: "画像が空のまま保存されたため未確認として記録。次回掲載時に公式ロゴを探す",
-});
+if (existing) {
+if (existing.note !== note || existing.searchedAtIso !== dateIso) {
+existing.note = note;
+existing.searchedAtIso = dateIso;
+changed = true;
+}
+} else {
+state.logoUnconfirmed.push({ store, searchedAtIso: dateIso, note });
 changed = true;
 }
 }
@@ -733,12 +801,9 @@ typeof url === "string" && url.length > 0 && all.indexOf(url) === index,
 return { item, candidates };
 });
 const uniqueImages = [...new Set(logoPlans.flatMap((plan) => plan.candidates))];
-const blobKeyByImage = new Map<string, string | null>();
-await Promise.all(
-uniqueImages.map(async (url) => {
-const fetched = await fetchImageToBlob(ctx, url, "logo");
-blobKeyByImage.set(url, fetched?.key ?? null);
-}),
+const fetchedByImage = await fetchLogosLimited(ctx, uniqueImages);
+const blobKeyByImage = new Map<string, string | null>(
+[...fetchedByImage].map(([url, fetched]) => [url, fetched?.key ?? null]),
 );
 const resolvedItems = logoPlans.map(({ item, candidates }) => {
 for (const url of candidates) {
@@ -935,9 +1000,9 @@ centerText
 "- まだ始まっていないセールはセールカテゴリに isPreview=true として入れる。実質20%引き以上の基準は予告にも適用する。繰り返し規則のセールは開始日が7日以内のものだけ予告掲載し、期間が切り替わる複数の回のセールは開始日が14日以内の回だけ予告掲載する（それより先のものは候補として記録し、掲載しない）。予告掲載した回は開始日当日に isPreview=false の通常掲載へ切り替える。",
 "- 基準を満たすセールが0件の日は、セール0件のまま保存する（無理に埋めない）。",
 "- 各項目に根拠リンク（公式ページ・公式X投稿等のURL）を1つ付ける。リンクのない項目は載せない。割引率・価格・日程は確認できたものだけ書く。公式X由来は公式アカウントの投稿か、公式ページや報道で裏が取れるものだけ載せる。",
-"- 各項目の画像（imageUrl）は、その店・チェーンの公式ロゴにする。新しい店・チェーンが掲載に入る場合は、保存する前に必ず「店名 ロゴ」で検索して公式ロゴを探し、imageUrl に記録するとともに、saveWatchState の storeLogos に店名・ロゴURL・確認日を記録する。storeLogos に記録がある店はそのロゴを使う。公式サイトのロゴを優先し、同じチェーンは同じロゴでよい。同じ運営会社でも店名が違う場合は、それぞれの店名のロゴを分けて探して記録し、別の店名のロゴで代用しない（例：松屋と松のや）。セールの告知画像、商品・料理・看板・外観・メニューの写真、別の店のロゴ、生成画像、期限切れになる署名付きURLは使わない。ロゴを探しても確認できない場合だけ imageUrl を省略して頭文字表示とし、店名・探した日・探した方法を saveWatchState の logoUnconfirmed に未確認として記録する（探さずに省略しない）。logoUnconfirmed にある店が次回も掲載に入る場合は、もう一度ロゴを探し、見つかれば imageUrl と storeLogos に記録して logoUnconfirmed から外す。保存する前に、掲載する全項目について画像（imageUrl）が空の店を洗い出し、storeLogos にも logoUnconfirmed にも記録がない店が残らないようにする。保存後は replaceEdition の返り値 logoMissingStores（画像が空で保存された店名）を確認し、その店名は saveWatchState の logoUnconfirmed に探した日と探した方法を記録する（サーバーも logoUnconfirmed へ自動で記録するが、探した方法は自分で書く）。この再保存でも records の最新記録はそのまま残す。storeLogos に記録がある店は、imageUrl を省略してもサーバーがそのロゴを使う。画像はサーバーが取得し、余白を切り取って保存する。",
+"- 各項目の画像（imageUrl）は、その店・チェーンの公式ロゴにする。新しい店・チェーンが掲載に入る場合は、保存する前に必ず「店名 ロゴ」で検索して公式ロゴを探し、imageUrl に記録するとともに、saveWatchState の storeLogos に店名・ロゴURL・確認日を記録する。storeLogos に記録がある店はそのロゴを使う。公式サイトのロゴを優先し、同じチェーンは同じロゴでよい。同じ運営会社でも店名が違う場合は、それぞれの店名のロゴを分けて探して記録し、別の店名のロゴで代用しない（例：松屋と松のや）。セールの告知画像、商品・料理・看板・外観・メニューの写真、別の店のロゴ、生成画像、期限切れになる署名付きURLは使わない。ロゴを探しても確認できない場合だけ imageUrl を省略して頭文字表示とし、店名・探した日・探した方法を saveWatchState の logoUnconfirmed に未確認として記録する（探さずに省略しない）。logoUnconfirmed にある店が次回も掲載に入る場合は、もう一度ロゴを探し、見つかれば imageUrl と storeLogos に記録して logoUnconfirmed から外す。保存する前に、掲載する全項目について画像（imageUrl）が空の店を洗い出し、storeLogos にも logoUnconfirmed にも記録がない店が残らないようにする。保存後は replaceEdition の返り値 logoMissingStores（画像が空で保存された店名）を確認する。storeLogos に記録があっても logoMissingStores にある店は、記録済みロゴURLの取得に失敗して画像が空で保存された店として扱い、同じURLを再記録して完了にしない。別の公式ロゴURLを探して storeLogos と imageUrl を更新し、unifyLogos か再保存で画像が付いたこと（logoMissingStores にその店名がないこと）を確認する。別のURLが確認できない場合は、その店名・探した日・探した方法・取得失敗したURLを saveWatchState の logoUnconfirmed に記録する（サーバーも取得失敗として logoUnconfirmed へ自動で記録するが、探した方法は自分で書く）。この再保存でも records の最新記録はそのまま残す。storeLogos に記録がある店は、imageUrl を省略してもサーバーがそのロゴを使う。画像はサーバーが取得し、余白を切り取って保存する。",
 `- replaceEdition に dateLabel（例：「12/13（日）」）、dateIso（今日の日付 YYYY-MM-DD）、place は「${place}」、radiusKm は ${radiusKm}、notes（注記。開いた巡回入口と確認日時、候補の抽出数・掲載数・掲載しなかった数・未確認数、入口ごとの候補数と抽出数の照合結果、使った検索ワードと返却・確認件数、確認した情報源と情報源ごとの新しい告知の件数、未確認の入口・範囲と未確認の検索ワード、候補になったが掲載しなかった項目と理由の要約、前日から消えた項目の理由、地域リストの作成・作り直しの進み具合、ロゴが確認できず頭文字表示になった店名を入れる。巡回リストの月1回見直しの結果と、外した入口と理由は saveWatchState の records の notes にも記録する）、items を渡す。`,
-"- items の各項目は category（sale=セール / event=イベント / new_store=新店）、isPreview（予告なら true）、isStoreLimited（当該店舗限定のセールなら true。判定は次の項目のとおり。true の項目はカードに「セール内容や商品【店舗名】」の形で表示され、false の項目には店舗名が付かない。title 自体に店舗名や【店舗名】を書かない）、store（店名。圏内店舗名まで。全国キャンペーンは圏内の実施店舗名を付ける）、title（内容の要点。店名はカードに表示されないため、title だけでセール内容・対象商品が分かるように書く。対象商品がある企画は商品名を入れ、対象商品がない企画は支払方法・対象店舗など内容を入れる。割引率・価格だけ、クーポン名だけ（例：「Xクーポン」だけ）にしない。割引率・価格は「50%off」「半額」「649円」のように数字・言葉のまま含める。画面ではその部分がカード右側に大きく表示され、残りが内容として表示されるため、保存前に割引率・価格を取り除いても内容が残るか全項目確認する。あわせて、セールの全項目について、カード右側に大きく表示される割引情報や価格（割引率・半額・円off・価格・ポイント倍・プライチなど）が title・期間・備考のいずれかに入っているか保存前に確認する。入っていない項目は、根拠から割引情報や価格を補ってから保存する。補えない項目は掲載せず、未確認候補として記録する。割引情報や価格が入っていないセール項目は保存時に検出されて保存できないため、その場合は補うか外して記録し、保存し直す。割引率や還元率（実質50%offなど）は detail の期間・備考に書かず、必ず title に入れる。detail に書かれた割引率や還元率も保存時に検出されて保存できないため、その場合は detail から外して title に移し、保存し直す。detail の備考は意味のある文にし、「等」「上限」「対象品」だけの断片や、価格・割引を右側へ移すと断片だけ残る書き方（コート等5990円→3990円など）をしない。意味のない備考の断片も保存時に検出されて保存できないため、その場合は備考を書き直すか外して、保存し直す。価格の変化は detail に「869円→649円」の形で書く）、detail（先頭に期間・日付を書き、日付はすべて月/日の形（例：12/18〜12/31。年が違う日付は2027/1/11のように年を付ける）、割引表示は「off」に統一（例：40%off、実質50%off、150円off）し、「・」で区切って説明を続ける1行。住所は書くが、中心地点からの距離（約○km）は表示しないため detail に書かない（半径内かどうかの判定は従来どおり行う）。期間は太字で表示される。「明日終了」に当たる場合はその言葉を detail の最後に「・」区切りの独立した部分として含めるが、バッジは付かず画面にも表示されない。「本日終了」では「本日終了」だけの小さい赤系の丸バッジが付く（期間や備考の文字はバッジの中に入らない）。本文に同じ言葉を重ねて書かない）、url（根拠リンク1つ）、imageUrl（お店のロゴ画像URL。確認できなければ省略）。",
+"- items の各項目は category（sale=セール / event=イベント / new_store=新店）、isPreview（予告なら true）、isStoreLimited（当該店舗限定のセールなら true。判定は次の項目のとおり。true の項目はカードに「セール内容や商品【店舗名】」の形で表示され、false の項目には店舗名が付かない。title 自体に店舗名や【店舗名】を書かない）、store（店名。圏内店舗名まで。全国キャンペーンは圏内の実施店舗名を付ける）、title（内容の要点。店名はカードに表示されないため、title だけでセール内容・対象商品が分かるように書く。対象商品がある企画は商品名を入れ、対象商品がない企画は支払方法・対象店舗など内容を入れる。割引率・価格だけ、クーポン名だけ（例：「Xクーポン」だけ）にしない。割引率・価格は「50%off」「半額」「649円」のように数字・言葉のまま含める。画面ではその部分がカード右側に大きく表示され、残りが内容として表示されるため、保存前に割引率・価格を取り除いても内容が残るか全項目確認する。あわせて、セールの全項目について、カード右側に大きく表示される割引情報や価格（割引率・半額・円off・価格・ポイント倍・プライチなど）が title・期間・備考のいずれかに入っているか保存前に確認する。入っていない項目は、根拠から割引情報や価格を補ってから保存する。補えない項目は掲載せず、未確認候補として記録する。割引情報や価格が入っていないセール項目は保存時に検出されて保存できないため、その場合は補うか外して記録し、保存し直す。割引率や還元率（実質50%offなど）は detail の期間・備考に書かず、必ず title に入れる。detail に書かれた割引率や還元率も保存時に検出されて保存できないため、その場合は detail から外して title に移し、保存し直す。detail の備考は意味のある文にし、「等」「上限」「対象品」だけの断片や、価格・割引を右側へ移すと断片だけ残る書き方（コート等5990円→3990円など）をしない。意味のない備考の断片も保存時に検出されて保存できないため、その場合は備考を書き直すか外して、保存し直す。価格の変化は detail に「869円→649円」の形で書く）、detail（先頭に期間・日付を書き、日付はすべて月/日の形（例：12/18〜12/31。年が違う日付は2027/1/11のように年を付ける）、割引表示は「off」に統一（例：40%off、実質50%off、150円off）し、「・」で区切って説明を続ける1行。住所は書くが、中心地点からの距離（約○km）は表示しないため detail に書かない（半径内かどうかの判定は従来どおり行う）。期間は太字で表示される。「本日終了」に当たる場合はその言葉を detail の最後に「・」区切りの独立した部分として含めると、ロゴの下に「本日終了」だけの小さい赤系の丸バッジが付く（期間や備考の文字はバッジの中に入らない）。「明日終了」に当たる場合もその言葉を同じ形で detail の最後に含めるが、バッジは付かず画面にも表示されない。本文に同じ言葉を重ねて書かない）、url（根拠リンク1つ）、imageUrl（お店のロゴ画像URL。確認できなければ省略）。",
 "- 当該店舗限定（isStoreLimited=true）とは、そのセール・クーポンが圏内のその1店舗だけで実施され、同じチェーンの他の店舗では使えない場合をいう。根拠リンクや公式告知で、対象がその店舗だけであること（例：「○○店限定」「○○店のみ実施」、対象店舗一覧にその店だけが載っている、その店舗だけのチラシ・お知らせ）が確認できた場合だけ true にする。全国・チェーン全体のキャンペーン、対象店舗が複数ある企画、「一部店舗を除く」「対象商品を取り扱う店舗」など実施店舗がその店に限らないもの、アプリクーポンや決済クーポンでチェーンの対象店舗で使えるものは false にする。対象範囲が確認できないものも false にし、推測で true にしない。イベントと新店は false のままにする。",
 "- 「新着」バッジはサーバーが前日の一覧と比較して自動で付ける。",
 "- 並びはセール→イベント→新店の順。各カテゴリ内は、セールは終了が近い順、イベントは開催日が近い順、新店はオープン日が近い順に並べ、日付が分からないものは後ろに置く。",
@@ -966,6 +1031,7 @@ replaced: number;
 cleared: number;
 failed: number;
 fallbackStores: string[];
+failedStores: string[];
 }> {
 const db = ctx.db<typeof schema>();
 const items = await db.select().from(schema.dealItems);
@@ -974,22 +1040,29 @@ const candidateUrlFor = (item: (typeof items)[number]): string | null =>
 logoForStore(item.store)?.url ??
 recordedLogoUrl(watchState, item.store) ??
 (item.imageBlobKey ? null : item.imageUrl);
+// Only fetch logos that are not already applied: re-fetching
+// every stored logo at once is what provoked the refusals.
 const uniqueUrls = [
 ...new Set(
 items
+.filter((item) => {
+const url = candidateUrlFor(item);
+return !(
+url &&
+item.imageKind === "logo" &&
+item.imageUrl === url &&
+item.imageBlobKey
+);
+})
 .map((item) => candidateUrlFor(item))
 .filter((url): url is string => typeof url === "string" && url.length > 0),
 ),
 ];
-const fetchedByUrl = new Map<string, { key: string; trimmed: boolean } | null>();
-await Promise.all(
-uniqueUrls.map(async (url) => {
-fetchedByUrl.set(url, await fetchImageToBlob(ctx, url, "logo"));
-}),
-);
+const fetchedByUrl = await fetchLogosLimited(ctx, uniqueUrls);
 let replaced = 0;
 let cleared = 0;
 let failed = 0;
+const failedStores: string[] = [];
 for (const item of items) {
 const foundUrl = candidateUrlFor(item);
 if (foundUrl) {
@@ -1003,6 +1076,7 @@ continue;
 const fetched = fetchedByUrl.get(foundUrl) ?? null;
 if (!fetched) {
 failed += 1;
+if (!failedStores.includes(item.store)) failedStores.push(item.store);
 if (item.imageKind === "photo" && item.imageBlobKey) {
 // A photo must not stay even when the logo fetch fails.
 await db
@@ -1043,6 +1117,7 @@ replaced,
 cleared,
 failed,
 fallbackStores,
+failedStores,
 };
 }
 
@@ -2856,7 +2931,7 @@ return saved;
 
 replaceEdition: defineAction({
 description:
-"Replaces the stored daily edition with the given date, place, radius, notes, and items, but only after that date's candidate breakdown was saved through saveWatchState and is complete (required entrances 週替わり価格・商業施設・飲食チェーン公式・デリバリー・決済連携・試合 opened or recorded unchecked with a reason, opened URLs and per-entrance candidate/extracted counts recorded, every candidate judged, previous unconfirmed candidates re-judged); an incomplete breakdown rejects the save and names what is missing, so the update is not completed. （新着 flags are computed server-side against the previous edition). Rejects data whose place/radius differ from the saved settings, items without a source link, sale items carrying no discount / price figure that the card can show large on its right side (supplement the figure from the source, or drop the item and record it as an unconfirmed candidate, then save again), and sale items whose discount / return rate is written in detail's period or notes instead of the title (move the rate into the title, then save again). Set an item's isStoreLimited true only when the sale is limited to that one store （当該店舗限定， confirmed from the source); the card then shows 「セール内容や商品【店舗名】」, while chain-wide / nationwide campaigns (including 一部店舗を除く) stay false and show no store name, and the title itself never carries the store name. Item icons resolve from the recorded logo table, then the watch-state storeLogos record, then the supplied imageUrl; stores saved with a logo are recorded in storeLogos and stores saved with no image and no record are recorded in logoUnconfirmed, so no listed store is left with an empty image and no record. The response logoMissingStores lists the stores saved with no image.",
+"Replaces the stored daily edition with the given date, place, radius, notes, and items, but only after that date's candidate breakdown was saved through saveWatchState and is complete (required entrances 週替わり価格・商業施設・飲食チェーン公式・デリバリー・決済連携・試合 opened or recorded unchecked with a reason, opened URLs and per-entrance candidate/extracted counts recorded, every candidate judged, previous unconfirmed candidates re-judged); an incomplete breakdown rejects the save and names what is missing, so the update is not completed. （新着 flags are computed server-side against the previous edition). Rejects data whose place/radius differ from the saved settings, items without a source link, sale items carrying no discount / price figure that the card can show large on its right side (supplement the figure from the source, or drop the item and record it as an unconfirmed candidate, then save again), and sale items whose discount / return rate is written in detail's period or notes instead of the title (move the rate into the title, then save again). Set an item's isStoreLimited true only when the sale is limited to that one store （当該店舗限定， confirmed from the source); the card then shows 「セール内容や商品【店舗名】」, while chain-wide / nationwide campaigns (including 一部店舗を除く) stay false and show no store name, and the title itself never carries the store name. Item icons resolve from the recorded logo table, then the watch-state storeLogos record, then the supplied imageUrl; stores saved with a logo are recorded in storeLogos and stores saved with no image are recorded in logoUnconfirmed even when a recorded logo URL exists (its fetch failed), so no listed store is left with an empty image and no flag for the next run. The response logoMissingStores lists the stores saved with no image; a store listed there needs a different official logo URL, not the same URL re-recorded.",
 privileged: [imageContracts.trimLogoImage],
 request: z.object({
 dateLabel: z.string().trim().min(1).max(50),
@@ -2958,7 +3033,7 @@ return { ok: true, counts, withImage, droppedExcluded, logoMissingStores};
 
 appendEditionItems: defineAction({
 description:
-"Adds items to the currently stored edition without replacing it (for deals found after the morning refresh, e.g. an official-X coupon). Items already in the edition (same store and title) and items for stores the user switched to このお店を表示しない are skipped, so calling it again with the same items adds nothing. A sale item carrying no discount / price figure that the card can show large on its right side is rejected (supplement the figure from the source, or record the item as an unconfirmed candidate instead), as is a sale item whose discount / return rate is written in detail's period or notes instead of the title (move the rate into the title). Each item may name afterStore to be inserted right after that store's item; otherwise it goes at the end of its category's non-preview items (preview items at the end of their category). Added items are marked 新着 and get the recorded chain logo (logo table, then the watch-state storeLogos record, then the supplied imageUrl). Set isStoreLimited true only when the sale is limited to that one store （当該店舗限定） so the card shows 「セール内容や商品【店舗名】」; otherwise leave it false and no store name is shown. Stores added with a logo are recorded in storeLogos and stores added with no image and no record are recorded in logoUnconfirmed; the response logoMissingStores lists the stores added with no image.",
+"Adds items to the currently stored edition without replacing it (for deals found after the morning refresh, e.g. an official-X coupon). Items already in the edition (same store and title) and items for stores the user switched to このお店を表示しない are skipped, so calling it again with the same items adds nothing. A sale item carrying no discount / price figure that the card can show large on its right side is rejected (supplement the figure from the source, or record the item as an unconfirmed candidate instead), as is a sale item whose discount / return rate is written in detail's period or notes instead of the title (move the rate into the title). Each item may name afterStore to be inserted right after that store's item; otherwise it goes at the end of its category's non-preview items (preview items at the end of their category). Added items are marked 新着 and get the recorded chain logo (logo table, then the watch-state storeLogos record, then the supplied imageUrl). Set isStoreLimited true only when the sale is limited to that one store （当該店舗限定） so the card shows 「セール内容や商品【店舗名】」; otherwise leave it false and no store name is shown. Stores added with a logo are recorded in storeLogos and stores added with no image are recorded in logoUnconfirmed even when a recorded logo URL exists (its fetch failed); the response logoMissingStores lists the stores added with no image.",
 privileged: [imageContracts.trimLogoImage],
 request: z.object({
 items: z
@@ -3015,23 +3090,27 @@ assertSaleDealsPresent(fresh);
 // entrances here too keeps the recorded patrol list complete (match
 // entrance included) even when items are appended before a refresh.
 const watchState = await ensureStoredPatrolEntrances(ctx);
-const resolved = await Promise.all(
-fresh.map(async (item) => {
-const candidates = [
+const candidatePlans = fresh.map((item) => ({
+item,
+candidates: [
 logoForStore(item.store)?.url ?? null,
 recordedLogoUrl(watchState, item.store),
 item.imageUrl,
 ].filter(
 (url, index, all): url is string =>
 typeof url === "string" && url.length > 0 && all.indexOf(url) === index,
-);
+),
+}));
+const fetchedByUrl = await fetchLogosLimited(ctx, [
+...new Set(candidatePlans.flatMap((plan) => plan.candidates)),
+]);
+const resolved = candidatePlans.map(({ item, candidates }) => {
 for (const url of candidates) {
-const fetched = await fetchImageToBlob(ctx, url, "logo");
+const fetched = fetchedByUrl.get(url);
 if (fetched) return { item, imageUrl: url, imageBlobKey: fetched.key };
 }
 return { item, imageUrl: candidates[0] ?? null, imageBlobKey: null as string | null };
-}),
-);
+});
 // Insert one by one so each insertion point sees the previous ones.
 // sortOrder is renumbered over the whole edition at the end.
 const ordered = existing.map((item) => ({ id: item.id, category: item.category, isPreview: item.isPreview === 1, store: item.store }));
@@ -3298,7 +3377,11 @@ unconfirmedByStore.set(entry.store, entry);
 // A confirmed logo clears the unconfirmed record even when one side
 // names the chain and the other the branch (「ステーキのあさくま」
 // recorded, 「ステーキのあさくま 磐田店」 unconfirmed).
-for (const store of [...unconfirmedByStore.keys()]) {
+for (const [store, unconfirmed] of [...unconfirmedByStore]) {
+// A ロゴ取得失敗 record stays even though storeLogos holds a
+// URL: that URL failed to fetch, so the logo is unconfirmed
+// until a fetched image replaces it.
+if (unconfirmed.note.startsWith("ロゴ取得失敗")) continue;
 if (
 [...logoByStore.keys()].some((recorded) =>
 logoRecordMatches(recorded, store),
@@ -3801,7 +3884,7 @@ return { updated, notFound };
 
 unifyLogos: defineAction({
 description:
-"Unifies stored item icons on store logos: items whose store has a recorded logo (logo table or the watch-state storeLogos record, found by 「店名 ロゴ」 search, official first) get that logo fetched, margin-trimmed, and stored in owned blob storage, replacing any signage/storefront photo, placeholder, or dead supplied URL; an item with an imageUrl but no fetched image retries that URL. Items with a photo but no confirmed logo lose the photo and render the initial-letter fallback; an existing logo not in any record is kept. Afterwards stores with a logo are recorded in storeLogos and stores with no image and no record are recorded in logoUnconfirmed, so no listed store is left with an empty image and no record. Returns total, logo, and fallback counts, how many were replaced or cleared, and fallbackStores (the stores still rendering the initial-letter fallback). Safe to run again.",
+"Unifies stored item icons on store logos: items whose store has a recorded logo (logo table or the watch-state storeLogos record, found by 「店名 ロゴ」 search, official first) get that logo fetched, margin-trimmed, and stored in owned blob storage, replacing any signage/storefront photo, placeholder, or dead supplied URL; an item with an imageUrl but no fetched image retries that URL. Items with a photo but no confirmed logo lose the photo and render the initial-letter fallback; an existing logo not in any record is kept. Afterwards stores with a logo are recorded in storeLogos (updating a stale recorded URL to the one that fetched) and stores with no image are recorded in logoUnconfirmed even when a recorded logo URL exists (its fetch failed). Returns total, logo, and fallback counts, how many were replaced or cleared, fallbackStores (the stores still rendering the initial-letter fallback), and failedStores (stores whose recorded logo URL could not be fetched and need a different official logo URL). Safe to run again.",
 privileged: [imageContracts.trimLogoImage],
 request: z.object({}),
 response: z.object({
@@ -3812,6 +3895,7 @@ replaced: z.number().int(),
 cleared: z.number().int(),
 failed: z.number().int(),
 fallbackStores: z.array(z.string()),
+failedStores: z.array(z.string()),
 }),
 async handler(ctx) {
 const result = await unifyDealLogos(ctx);

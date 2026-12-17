@@ -292,6 +292,19 @@ export const STORE_LOGOS: Record<string, StoreLogo> = {
     "https://www.tenpos.co.jp/img/ir/bnr_logo-asakuma.png",
   ),
   "あさくま": logo("https://www.tenpos.co.jp/img/ir/bnr_logo-asakuma.png"),
+  // Added 2026-12-18: ピザーラ was listed imageless although
+  // storeLogos held a Wikimedia logo URL — its fetch failed at
+  // save time and nothing flagged it. The current official logo
+  // (operator フォーシーズ' SVG is not a fetchable raster; this
+  // PNG is the same lockup on PayPay's official shop page),
+  // visually verified and preflight-fetched 200 image/png with a
+  // cross-origin referer. スマートクール likewise had no logo
+  // record; this is the official ららぽーと磐田 branch site's
+  // header logo, visually verified and preflight-fetched.
+  "ピザーラ": logo("https://image.paypay.ne.jp/page/shop/images/pizzala.png"),
+  "スマートクール": logo(
+    "https://smartcool-iwata.com/wp-content/themes/smartcool-triple/images/common/new_logo2_pc.png",
+  ),
 };
 
 /**

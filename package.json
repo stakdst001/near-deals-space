@@ -3,9 +3,9 @@
     "@hatch/space-sdk": "file:/opt/hatch/skills/spaces/ts-runtime/dist/space-sdk.tgz",
     "@tanstack/react-query": "5.100.10",
     "drizzle-orm": "0.45.2",
-    "jpeg-js": "0.4.4",
-    "lucide-react": "0.469.0",
-    "pngjs": "7.0.0",
+    "jpeg-js": "file:/home/hatch/workspace/space-deps/jin-kunoode-qing-bao-niyusuzhong-xin/599cde0ce12d4ce04ae0c76c6abd08a84539b0caf7bd257646a9002335045760479d47ca1b2b305853c5c0ae44783a3ddcadc5a214876cb0238f4b355b377e76.tgz",
+    "lucide-react": "file:/home/hatch/workspace/space-deps/jin-kunoode-qing-bao-niyusuzhong-xin/dbcbef5279ca43f741c22090b70270ed06ae62713bc9dd82ca9e2d4d3269be0957e043296df95c74182b813a17da3ef507762fba02bf347dc119493e13fa7f17.tgz",
+    "pngjs": "file:/home/hatch/workspace/space-deps/jin-kunoode-qing-bao-niyusuzhong-xin/2ca5aa589461b2dc98a3da46be0a2bfe2be4db0f787928c4dd1195bb32c696bdcd983f1b7fb45c606cded6635d10744fe9344feab32e0c7939b78e219d3472a3.tgz",
     "react": "19.2.5",
     "react-dom": "19.2.5",
     "recharts": "2.15.3",
@@ -19,7 +19,7 @@
     "tailwindcss-safe-area": "1.3.0",
     "typescript": "5.6.3"
   },
-  "name": "hatch-ts-space-near-deals",
+  "name": "hatch-ts-space-jin-kunoode-qing-bao-niyusuzhong-xin",
   "packageManager": "bun@1.3.10",
   "private": true,
   "scripts": {

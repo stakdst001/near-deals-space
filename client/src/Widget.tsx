@@ -4,6 +4,8 @@ import { Glance, WidgetFrame, useWidgetSize } from "./widget-kit";
 import { widgetId } from "./spaceTarget";
 import { formatDisplayText } from "./displayText";
 
+// 明日終了 is not shown anywhere (badge abolished 2026-12-18), so it
+// neither picks widget rows nor appears as their detail text.
 const URGENT_WORDS = ["本日開催", "明日開催", "今日終了", "本日開始"];
 
 export function Widget() {
@@ -43,7 +45,7 @@ return store.length > titleLimit
 })(),
 detail:
 URGENT_WORDS.find((word) => item.detail.includes(word)) ??
-formatDisplayText(item.detail, edition.dateIso),
+formatDisplayText(item.detail.replace(/・?明日終了/g, ""), edition.dateIso),
 }));
 
 return (
