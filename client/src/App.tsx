@@ -224,19 +224,19 @@ return DEFAULT_UI;
 // detail is one line of "・"-separated segments, e.g.
 // "12/2〜12/13・お値段そのまま50%増量・明日終了". The state words in it
 // (明日終了 / 本日開催 etc.) stay in the stored data; for display they are
-// removed from the text, and 本日終了 / 明日終了 instead appear as a
-// small round badge holding only that word under the logo (see
-// periodUrgency). The period and notes never go inside the badge.
+// removed from the text, and 本日終了 instead appears as a small round
+// badge holding only that word under the logo (see periodUrgency).
+// 明日終了 has no badge and is not shown. The period and notes never
+// go inside the badge.
 // The date/period segments are split out onto their own line.
 const BADGE_SEGMENT_RE =
 /(?:本日開催中|本日開催|今日開催|明日開催|明後日開催|明日終了|明後日終了|本日終了|今日終了|本日開始|今日開始)(?:予定)?/g;
 
-// How soon the period ends, from the state words in detail. This only
-// picks the small badge under the logo: 本日終了 is red, 明日終了
-// is yellow; the period text itself stays plain bold.
-function periodUrgency(detail: string): "today" | "tomorrow" | null {
+// Whether the period ends today, from the state words in detail. This
+// only picks the small red 本日終了 badge under the logo; 明日終了 has
+// no badge. The period text itself stays plain bold.
+function periodUrgency(detail: string): "today" | null {
 if (/(?:今日|本日)(?:終了|まで)/.test(detail)) return "today";
-if (/明日(?:終了|まで)/.test(detail)) return "tomorrow";
 return null;
 }
 const DATE_RE =
@@ -963,7 +963,7 @@ period: restPeriod,
 // changes width with the length of the price, and the rows do not look
 // zigzag. The price area is always reserved, even when empty. The
 // logo column and the text column are independent: the badges stack
-// directly under the logo （予告 / 本日終了・明日終了）
+// directly under the logo （予告 / 本日終了）
 // beside the period lines, instead of waiting below the whole
 // information area and leaving an empty row beside the last badge
 // (the セブン-イレブン card, whose long period pushed 本日終了
@@ -1758,7 +1758,7 @@ className="flex min-h-[max(2.75rem,44px)] items-center gap-2 px-1 py-1"
 </span>
 {(row.title || row.detail) && (
 <span className="block break-words text-sm leading-[1.5] text-[var(--dim)]">
-{formatDisplayText(row.title || row.detail, edition?.dateIso)}
+{formatDisplayText(row.title || row.detail, edition?.dateIso).replace(/・?明日終了/g, "")}
 </span>
 )}
 </span>
@@ -2638,17 +2638,15 @@ const { period, description } = parseDetail(displayDetail);
 const deal = extractDeal(displayTitle, description, period);
 const urgency = periodUrgency(item.detail);
 // The period itself is always plain bold text, however long it is.
-// Ending today / tomorrow is shown only by a small round badge
-// holding just 「本日終了」 / 「明日終了」, stacked below the logo
+// Ending today is shown only by a small round badge holding just
+// 「本日終了」, stacked below the logo
 // (with 予告); the period and notes never go
 // inside the badge (a long period wrapped into a big pink oval when
 // the whole period was the pill).
 const periodClass =
 "inline-block max-w-full break-words text-base font-bold leading-[1.5] tabular-nums [overflow-wrap:anywhere]";
 const urgencyBadgeClass =
-urgency === "today"
-? "inline-flex w-full shrink-0 items-center justify-center whitespace-nowrap rounded-full border border-[#e0311e]/50 bg-[#ffd9d2] py-0.5 text-xs font-bold leading-[1.5] text-[#8f1d12]"
-: "inline-flex w-full shrink-0 items-center justify-center whitespace-nowrap rounded-full border border-[#d9a400]/60 bg-[#ffec99] py-0.5 text-xs font-bold leading-[1.5] text-[#5c4300]";
+"inline-flex w-full shrink-0 items-center justify-center whitespace-nowrap rounded-full border border-[#e0311e]/50 bg-[#ffd9d2] py-0.5 text-xs font-bold leading-[1.5] text-[#8f1d12]";
 // Store-limited sales （当該店舗限定） name the store in the headline:
 // 「セール内容や商品【店舗名】」. Other items show no store name (the
 // logo identifies the chain). The stored title never carries it.
@@ -2701,7 +2699,7 @@ so the badges sit beside the period lines. */}
 {/* Badges stack under the logo, not in the period row, so the
 period row stays one line: 新着 (items the server flagged as
 not in the previous day's edition), 予告, and
-本日終了 / 明日終了 below the logo, in that order. */}
+本日終了 below the logo, in that order. */}
 {(item.isNew || (item.isPreview && !isClosing) || urgency) && (
 <span className="mt-1 flex min-w-0 flex-col gap-1">
 {/* Inline padding: the badge's rem padding would grow with the
@@ -2735,7 +2733,7 @@ paddingRight: 2,
 fontSize: "min(0.875rem, 3.2vw)",
 }}
 >
-{urgency === "today" ? "本日終了" : "明日終了"}
+本日終了
 </span>
 )}
 </span>

@@ -4,7 +4,7 @@ import { Glance, WidgetFrame, useWidgetSize } from "./widget-kit";
 import { widgetId } from "./spaceTarget";
 import { formatDisplayText } from "./displayText";
 
-const URGENT_WORDS = ["本日開催", "明日開催", "明日終了", "今日終了", "本日開始"];
+const URGENT_WORDS = ["本日開催", "明日開催", "今日終了", "本日開始"];
 
 export function Widget() {
 const size = useWidgetSize();
