@@ -995,6 +995,7 @@ centerText
 : `- 中心は「${place}」、半径は${radiusKm}km。店舗・施設の住所で、中心から半径${radiusKm}km以内かを確認し、圏外のものは載せない。圏内か確認できないものも載せない。`,
 "- 記録の保存先：まず getWatchState に view=\"carryover\" と kind（unconfirmed、unjudged、unopened、failedEntrances）と limit=20 を渡し、種類ごとに offset を20ずつ進めて返る件数が20件未満になるまで読み、total と照合する（recordVersion が変わったらその種類を最初から読み直す。entrances が入口一覧で、入口名はその名前をそのまま使う）。あわせて getWatchState で前回の記録（チェーン単位の確認用一覧、候補、未確認候補 unconfirmedCandidates、未判定候補 unjudgedCandidates、チェーン確認の残り、未確認の範囲、前回の中心地点・半径・対象市区町村、全国共通と地域ごとの巡回リスト patrolList、店ごとの公式ロゴ記録 storeLogos、ロゴ未確認 logoUnconfirmed）を読む。候補の内訳だけを読み戻す場合は getWatchState に view は candidateBreakdown、judgment は 掲載しない か 未確認 か 未判定（全件なら省略）、offset と limit（既定8件）を渡し、nextOffset で続きを読む。candidateBreakdown の candidateCount・listedCount・rejectedCount・unconfirmedCount・unjudgedCount は内訳から数えた件数で、total は絞り込んだ件数。前回の対象市区町村と今回の対象市区町村（中心地点から半径の円と重なる市区町村）を比べ、組み合わせが変わっていたら指示どおり地域リストを作り直す。replaceEdition の前に必ず saveWatchState で記録全体を保存し、返り値の saved が true であることを確認してから replaceEdition を呼ぶ（saved が false の場合は mismatches の合わない入口・候補・件数を1回直して保存し直す。同じ入口または候補について同じ種類の不一致（mismatchType）で再び弾かれた場合だけ、記録の complete に false、不完全である理由（incompleteReasons）に弾かれた内容を入れて保存し直すことができ、その場合は版を保存できるが完全とは記録されない。途中で止まった場合も、未確認の範囲を記録して saveWatchState で保存する）。候補内訳の checkedAt はサーバーが保存時刻（Asia/Tokyo）で記録する。巡回リストは入口URLと一緒に patrolList.nationwide（全国共通）と patrolList.regional（地域ごと）へ記録し、各入口で確認するタブを categories（sale＝セール、event＝イベント、new_store＝新店。複数タブで確認する入口は全部）に記録し、入口の種類を kind に記録し、確認する曜日を checkWeekdays（月、火、水、木、金、土、日の一覧）、曜日以外の確認条件を checkRule（『祝日』『月末』『毎月1日』のような日本語の条件文。条件がない場合は空）に記録する（週替わり価格・飲食チェーン公式・デリバリー・決済連携・クーポンまとめ・グルメニュース・チラシ集約は categories は sale、商業施設は sale・event・new_store の全部、試合は event。既存の入口は置き換えず新しい入口を足す）。patrolList.targetMunicipalities、regionalBuiltAt、regionalStatus、lastMonthlyReviewDateIso と condition.targetMunicipalities も更新する。records には毎回、開いた入口URL（openedUrls）、確認日時（checkedAt）、抽出した候補の数（extractedCandidateCount）、候補の全件と判定（candidates）、入口ごとの候補数と抽出数（entranceCandidateCounts）、候補数・掲載数・掲載しなかった数・未確認数・未判定数（candidateCount、listedCandidateCount、rejectedCandidateCount、unconfirmedCandidateCount、unjudgedCandidateCount）、未開見出しの一覧（unopenedHeadlines）、片付けた見出し（cleanedHeadlines。理由は重複・対象外・終了・判定済み）、失敗した入口（failedEntrances。入口名、失敗の内容、時刻、代替として調べた公式情報源のURL（代替を調べなかった場合は『なし』）、連続失敗回数、見出し数が分からない場合は headlineCountKnown=false）、入口ごとの結果（entranceOutcomes。成功・失敗・廃止・移転・確認対象でない）、掲載しなかった候補と理由（rejected）、未確認の入口（uncheckedEntrances）と検索ワード、検索ごとの返却件数と確認件数（keywords の returnedCount と checkedCount。Instagram話題検索の検索語・返却件数・確認件数も keywords に入れ、抽出した候補と掲載しなかった理由は candidates と rejected に、検索で返らなかった投稿がある旨と終わらなかった分は uncheckedScope に記録する）、ロゴが確認できなかった店名（logoUnconfirmedStores）を記録する。getEdition で前日の一覧と非表示にした項目を見る。店舗単位のお店リストは作らない。",
 "- 候補の記録：セール用の巡回入口の1ページ目にある候補（割引、半額、%OFF、プライチ、1個買うと1個もらえる、還元、無料、特別価格、特価、値下げ、お得、円引き、増量、ポイント倍、セール、祭り、キャンペーンのいずれかが書かれた企画。割引率や通常価格が書かれていないものも含む）は、掲載条件で落とす前に全件を saveWatchState の records の最新1件の candidates に記録する。各候補には chain（チェーン名）、title（企画名）、target（対象商品。対象商品がない企画は対象店舗または支払方法）、condition（条件）、period（期間。入口に書かれていない場合は空にして期間未確認とする）、entrances（見つけた入口。複数入口にある同じ候補は1件にまとめて全部書く）、url（記事のURL。記事URLがない場合は見つけた入口のURLを書き、空にしない）、judgment（掲載する／掲載しない／未確認／未判定のいずれか1つ）、entranceName（最初に見つかった入口名。引継ぎ表示の入口一覧にある名前をそのまま使う）、detailUrl（候補を特定する詳細URL）、storeName（店舗名）、periodStartIso・periodEndIso（開始日・終了日）、firstRecordedDateIso（最初に記録した日。前回から続く候補はその日を引き継ぐ）、category（sale／event／new_store。商業施設入口のイベント・新店・移転・リニューアル・閉店候補も記録する）、chainJudgment（チェーン判定）、radiusJudgment（半径判定）、hiddenCheck（非表示照合の結果。非表示項目・表示しないお店に当たるものは再表示せず掲載しない理由として記録する）、evidenceUrl（根拠リンク。ない候補は掲載しない）、calculation（実質割引率の計算に使った金額）、isFirstExtracted（今回初めて抽出した候補なら true）を全候補に書く。繰り返し規則（毎週○曜日、毎月○日等）がある候補は recurrenceRule に規則、periodStartIso と periodEndIso に規則から計算した直近の実施期間を書く（実施中は通常掲載、開始前は予告掲載、開始日が7日より先のものは候補として記録して掲載しない判定とし、理由に開始が7日より先であることを書き、7日以内になった朝に掲載判定する。割引率が詳細でも確認できない候補は未確認として次回最初に確認する）。1つの告知に期間が切り替わる複数の回がある場合は期間ごとに別候補として全部記録し、各回に roundTotal（告知内の回総数）、roundRecordedCount（記録した回数）、periodStartIso と periodEndIso（その回の期間）を書く（実施中と開始日が14日以内の回は掲載判定し、14日より先の回は候補として記録して掲載しない判定とし、理由に開始が14日より先であることを書き、14日以内になった朝に掲載判定する。開始前の回は予告掲載し、割引率や対象商品が未発表の回は未確認として次回最初に確認し、予告掲載した回は開始日当日に通常掲載へ切り替える。入口から告知が消えても記録した候補を根拠リンクで再確認する）。対象店舗が未確認の全国・チェーン全体の企画は、公式キャンペーンページの対象店舗一覧リンク、公式対象店舗一覧、決済・アプリ事業者の公式ページ（関係する場合のみ）、チェーン公式店舗ページ、商業施設の店舗ページの順に確認し、確認できた時点で残りは省略してよい。対象店舗確認済みとするのは、半径内の店舗名と住所が対象一覧にある場合、または公式ページに対象範囲が明記され半径内店舗がその範囲に入り、対象外一覧が存在する場合はその一覧にない場合だけとし、確認に使った情報源名とURLを targetStoreCheck に書く。複数店舗の一部だけが対象の場合は対象店舗だけを記録する。確認できない場合は未確認とし、未確認項目と試した情報源名・URLを記録して次回最初に確認する。一部対象外店舗ありという記載だけで落とさない。掲載は実質割引率が割引率の下限以上、チェーン店のみ、半径内、表示しないお店・非表示照合、根拠リンクの全条件を満たす場合だけとする。同じ店舗・同じ内容・同じ期間の候補は1件に統合し、見つけた入口をすべて entrances に書く。これらの候補も入口ごとの照合と候補内訳に含める。掲載しない場合は reason に理由を書く。未確認は、不足する項目ごとに決めた情報源を調べ終えたうえで項目が決まらない場合だけとし、missingItems と uncheckedItems（不足する項目）、sourceChecks（情報源の種類、調べた情報源のURLまたは公式サイト内で検索した言葉と検索結果の題名、確認した日付、分かったことと分からなかったこと）、triedSources（試した情報源。公式のものを先に試し、見られなかった情報源はその旨も書き、今日の日付 YYYY-MM-DD を含める）を書く。調べた記録と分からなかった項目がない記録では未確認と判定しない。未判定は情報源をまだ調べ終えていない場合だけとし、nextSourceKind（次に調べる情報源の種類）を書く。終了日不明で掲載を続ける候補は recheckFailedDays（再確認できなかった日数。再確認できた日に0へ戻す）を書く。前回の未確認候補・未判定候補・未開見出し・失敗した入口は、今回の記録に判定・片付け・未開一覧・失敗記録・入口の成功記録・廃止または移転の記録のいずれかとして必ず現れるようにする（現れない場合は前回記録の欠落として保存が弾かれる）。未確認一覧 unconfirmedCandidates と未判定一覧 unjudgedCandidates はサーバーが最新 records の候補から作るため、それだけに残さない。重複した候補はサーバーが統合する。企画期間が終わった未確認候補と、最初に記録した日から7日たっても期間が確認できない未確認候補は、今回の candidates に掲載しない（reason に企画期間終了、または7日たっても期間未確認と書く）として記録し、未確認一覧から外す。ただし新店・閉店の日付未定候補には7日の決まりを適用せず、入口から消えたら外す。入口ごとの候補数と抽出した候補数は entranceCandidateCounts（entrance、url、candidateCount＝入口で数えた候補数、extractedCount＝抽出した候補数、note、kind＝入口の種類、checkedAt＝確認日時、openedUrls＝その入口で開いたURL、headlineCount＝一覧ページを開いた時点で抽出した見出し数、openedDetailCount＝詳細を開いた件数、unopenedCount＝未開件数、duplicateCount・outOfScopeCount・endedCount・judgedCount＝重複・対象外・終了・判定済みとして理由を記録した件数）に記録して照合し、見出し数が開いた件数と未開件数と理由を記録した件数の合計と合い、未開件数が unopenedHeadlines のその入口の件数と合うようにし、複数入口で同じ候補を見つけた場合は入口ごとの抽出数には各入口で1件と数えて候補記録は1件にまとめ、差がある場合は入口をもう1回確認し、照合できない差分は未確認として note と uncheckedScope に記録したうえで一覧を保存する（表示しないお店・非表示・重複の照合は保存前に必ず行う）。検索上限120回に達した場合は未処理分を未確認の範囲として記録して次回最初に確認し、確認の優先順位は前回未確認、終了が近いもの、開始が近い予告、割引率が大きいもの、入口の掲載順の順とする。候補数・掲載数・掲載しなかった数・未確認数・未判定数は candidateCount、listedCandidateCount、rejectedCandidateCount、unconfirmedCandidateCount、unjudgedCandidateCount に記録する（サーバーが candidates の判定から数え直し、saveWatchState の返り値でも返す。前回分と今回分の解消・残り・新規はサーバーが carryoverCounts に記録する）。商業施設入口で候補がある場合は、ショップニュース等の詳細ページURLをその入口の openedUrls に含め、候補の entrances にその入口名を書く（候補0件の商業施設入口は、詳細告知がなかった旨を note に書く）。必須種類（週替わり価格・商業施設・飲食チェーン公式・デリバリー・決済連携・試合）の入口はすべて、入口別記録か理由付きの uncheckedEntrances のどちらかに必ず入れる。試合候補は category を event とし、chain にチーム名、title に対戦カード、eventDate（開催日 YYYY-MM-DD）、startTime（開始時刻）、competition（大会名）、matchup（対戦カード）、venueName（会場名）、venueAddress（住所）、distance（中心地点からの距離）、evidenceUrl（根拠リンク）、spectatingEvidence（一般客が会場で観戦できることの根拠）、entrances（入口名）、checkedAt（確認日時）、judgment（判定）、掲載しない場合は reason、未確認の場合は uncheckedItems を記録する。同じ試合は開催日・開始時刻・大会名・対戦カード・会場で1件に統合し、ダブルヘッダーは分ける。非表示にした試合は再表示せず掲載しない理由として記録する。週1回月曜日に試合入口を開いて1か月以内の試合を候補抽出し、毎朝は掲載中試合の延期・中止・会場変更と7日以内の新規発表だけ確認する。更新を終える前に、候補の全件に判定が付いているかと、saveWatchState の返り値 saved が true かを確認する。",
+"- 実施未確認・公式根拠未確認・破棄：指示文の決まりどおり、圏内店舗があることが確認できていて実施するかだけが分からない候補は掲載し、reason に『実施未確認』、圏内店舗名とその存在を確認した情報源のURL、調べた情報源のURLまたは検索した言葉、確認した日付を記録して missingItems・uncheckedItems に実施店舗を入れない。公式の根拠が確認できなくても価格・期間・割引率が分かる候補は掲載し、reason に『公式根拠未確認』と根拠にした情報源のURL、公式の根拠を調べた情報源のURLまたは検索した言葉、確認した日付を記録する（両方に当たる場合は両方を記録する）。不足項目ごとに決めた情報源を調べ終えたうえで割引率・通常価格・実質の価値、期間・開始日・終了日（終了日だけ不明で開始日が確認でき開催中のものは除く）、対象商品・主な条件・企画の内容、圏内店舗があること自体のいずれかが分からない候補は、未確認として残さず judgment を掲載しない、reason を『破棄』とし、分からなかった項目を missingItems・uncheckedItems に記録して次回へ引き継がない。掲載できる理由と破棄する理由の両方を持つ候補は破棄する。イベントの開催日時が分からない候補は破棄せず未確認として残す。",
 "- 引継ぎと取得の順番：入口の一覧ページを開く時間も取得45分に含める。順番は、失敗した入口の一覧ページ（入口一覧の順）、その日の確認対象である他の入口の一覧ページ、終了日が今日か明日の詳細ページ、未判定候補と終了日不明の再確認の情報源、前回未開と新しい見出しの交互とする。一覧ページの確認を終えた時点で残っている取得時間の配分は、終了日が今日か明日の詳細ページに40%まで、未判定候補と再確認の情報源に20%まで、交互に開く範囲に40%以上とする。20%の時間の中では、終了日不明の再確認を、再確認できない日数が多い候補から先に行い、残りの時間で未判定候補の情報源を調べる。一覧ページの確認で45分を超えた場合は、詳細ページを開かず、一覧ページを開けなかった入口を失敗した入口として理由『取得時間の上限』と記録し、見出しが分かっている範囲は未開として記録して判定と保存へ進む。その日確認する入口は、entrances の checkWeekdays に今日の曜日が含まれる入口、checkRule が今日に当たる入口、checkWeekdays も checkRule もない毎日の入口とする。同じホストでアクセス制限を受けた後は、そのホストの失敗した入口も開かず、理由『アクセス制限で未取得』として記録する。掲載中の候補の再確認は、候補記録の根拠URLを開き直し、期間と実施中であることを確認する。根拠URLが開けない場合は、記録された期間が今日を含む場合だけ掲載を続け、再確認できなかったことを記録する。終了日不明の再確認が、未判定候補の情報源を調べる時間の中で届かなかった日も、再確認できない日数に数える。廃止した入口は、毎月1日の更新で公式トップページと公式サイト内検索を確認し、入口名が見つかった場合に巡回対象へ戻す。進捗記録の間隔と停止判定の30分は、正常に完了した更新で30分以上の記録の空白が出た場合、または生きている更新と再実行が重なった場合に見直す。取得の45分上限と時間配分は、未開見出しが2日連続で増えた場合に見直す。再実行2回までは、再実行も止まってその日の版が保存されなかった場合に見直す。見直しは、見張りの報告または更新ログで条件に当たったことを知ったMuseが、次の06:00更新の前に行い、変えた内容をユーザーへ報告する。見張りの時刻が変わった場合は、07:35と09:05の境目を2つの時刻の中間に変える。",
 ...(excludedStores.length > 0
 ? [
@@ -1231,8 +1232,8 @@ period: z.string().trim().max(200).default(""),
 entrances: z.array(z.string().trim().min(1).max(500)).max(50).default([]),
 url: z.string().trim().max(2000).default(""),
 judgment: z.enum(["掲載する", "掲載しない", "未確認", "未判定"]).default("未確認"),
-/** Reason when judgment is 掲載しない. */
-reason: z.string().trim().max(500).default(""),
+/** Reason: 掲載しない reason (破棄 records the missing items), or for a listed 実施未確認 / 公式根拠未確認 candidate the marker with the in-radius store, source URLs or search words, and checked date the instruction requires. */
+reason: z.string().trim().max(2000).default(""),
 /** Listing conditions not yet confirmed, when judgment is 未確認. */
 uncheckedItems: z.array(z.string().trim().min(1).max(200)).max(50).default([]),
 /** Sources tried for the unconfirmed items, official ones first. */
@@ -4844,6 +4845,300 @@ listedCount: record?.listedCandidateCount ?? 0,
 rejectedCount: record?.rejectedCandidateCount ?? 0,
 unconfirmedCount: record?.unconfirmedCandidateCount ?? 0,
 logoResults,
+logoMissingStores,
+};
+},
+}),
+
+
+applyListingRule20261227: defineAction({
+description:
+"Applies the 2026-12-27 listing-rule change to that day's stored candidate record and edition, idempotently: of the 59 unconfirmed candidates, イオン「トップバリュ値下げ」 (in-radius store マックスバリュ磐田西貝塚店 confirmed, only whether that store runs it unknown) becomes 掲載する with reason 実施未確認 and マクドナルド「チキンマックナゲット15ピース540円」 (820円 to 540円, 34.1%off, until 2026-12-28 04:59 from the coupon roundup, no official source confirmed) becomes 掲載する with reason 公式根拠未確認, and both are added to the 2026-12-27 edition if not already there; every other unconfirmed candidate whose discount rate / regular price / effective value, period / start / end date, target product / main conditions / plan content, or in-radius store existence is unknown becomes 掲載しない with reason 破棄 and the missing items kept in missingItems/uncheckedItems, so it is not carried to the next run (a candidate with both a listable and a discard reason is discarded, including ステーキ宮, ステーキガスト, and LINEギフト); candidates missing only venue / event date-time / opening / closing date / address would stay 未確認. Unopened headlines and failed entrances are left untouched for the next refresh. Tallies and the unconfirmed list are re-derived from the record. Running it again changes nothing.",
+privileged: [imageContracts.trimLogoImage],
+request: z.object({}),
+response: z.object({
+listedCandidates: z.array(z.string()),
+discardedCandidates: z.array(z.string()),
+remainingUnconfirmed: z.array(z.string()),
+addedItems: z.array(z.string()),
+candidateCount: z.number().int(),
+listedCount: z.number().int(),
+rejectedCount: z.number().int(),
+unconfirmedCount: z.number().int(),
+unjudgedCount: z.number().int(),
+unopenedCount: z.number().int(),
+failedEntranceCount: z.number().int(),
+editionItemCount: z.number().int(),
+logoMissingStores: z.array(z.string()),
+}),
+async handler(ctx) {
+const state = await loadWatchState(ctx);
+const record = [...state.records]
+.reverse()
+.find(
+(entry) => entry.dateIso === "2026-12-27" && entry.candidates.length > 0,
+);
+const listedCandidates: string[] = [];
+const discardedCandidates: string[] = [];
+const remainingUnconfirmed: string[] = [];
+let changed = false;
+if (record) {
+for (const candidate of record.candidates) {
+if (candidate.judgment !== "未確認") continue;
+const missing =
+candidate.missingItems.length > 0
+? candidate.missingItems
+: candidate.uncheckedItems;
+const name = `${candidate.chain}「${candidate.title}」`;
+if (
+candidate.chain === "イオン" &&
+candidate.title === "トップバリュ値下げ"
+) {
+candidate.judgment = "掲載する";
+candidate.reason =
+"実施未確認：圏内店舗はマックスバリュ磐田西貝塚店（存在確認 https://www.aeon.com/store/list/%E3%82%B9%E3%83%BC%E3%83%91%E3%83%BC%E3%83%9E%E3%83%BC%E3%82%B1%E3%83%83%E3%83%88/%E3%83%9E%E3%83%83%E3%82%AF%E3%82%B9%E3%83%90%E3%83%AA%E3%83%A5/%E4%B8%AD%E9%83%A8%E5%9C%B0%E6%96%B9/%E9%9D%99%E5%B2%A1%E7%9C%8C/%E3%83%9E%E3%83%83%E3%82%AF%E3%82%B9%E3%83%90%E3%83%AA%E3%83%A5%E7%A3%90%E7%94%B0%E8%A5%BF%E8%B2%9D%E5%A1%9A%E5%BA%97/ ）、調べた情報源 https://www.aeon-hokkaido.jp/corporation/news/157542/ 、確認日2026-12-27。次回更新で実施の可否を再確認する";
+candidate.storeName = "マックスバリュ磐田西貝塚店";
+candidate.calculation =
+"通常398円→298円で25.1%off（トップバリュ タスマニアビーフカレー中辛220g）";
+candidate.radiusJudgment =
+"圏内店舗確認（マックスバリュ磐田西貝塚店、磐田市西貝塚横須賀道北3690）";
+candidate.evidenceUrl = candidate.url;
+candidate.missingItems = [];
+candidate.uncheckedItems = [];
+listedCandidates.push(name);
+changed = true;
+continue;
+}
+if (
+candidate.chain === "マクドナルド" &&
+candidate.title.includes("チキンマックナゲット15ピース")
+) {
+candidate.judgment = "掲載する";
+candidate.reason =
+"公式根拠未確認：根拠にした情報源 https://kupomiru.jp/ （クーポンまとめ、通常820円→540円で34.1%off、2026-12-28 04:59まで）、公式の根拠を調べた記録「2026-12-27 入口・公式・検索で再確認」、確認日2026-12-27。次回更新で公式の根拠を再確認する";
+candidate.period = "開催中-12/28 04:59";
+candidate.periodEndIso = "2026-12-28";
+candidate.calculation = "通常820円→540円で34.1%off";
+candidate.storeName = "マクドナルド 磐田バロー店";
+candidate.radiusJudgment =
+"圏内店舗確認（マクドナルド 磐田バロー店、磐田市豊島341-1）";
+candidate.evidenceUrl = "https://kupomiru.jp/";
+candidate.missingItems = [];
+candidate.uncheckedItems = [];
+listedCandidates.push(name);
+changed = true;
+continue;
+}
+const remainOnly =
+missing.length > 0 &&
+missing.every((item) =>
+["会場", "開催日時", "開店日", "閉店日", "住所"].some((key) =>
+item.includes(key),
+),
+);
+if (remainOnly) {
+remainingUnconfirmed.push(name);
+continue;
+}
+candidate.judgment = "掲載しない";
+candidate.reason = `破棄（分からなかった項目：${missing.join("、") || "確認項目未記録"}）`;
+candidate.missingItems = missing;
+candidate.uncheckedItems = missing;
+discardedCandidates.push(name);
+changed = true;
+}
+if (listedCandidates.length === 0 && discardedCandidates.length === 0) {
+// Already applied: report the same classification from the
+// reason markers, and still ensure the edition items below.
+for (const candidate of record.candidates) {
+const name = `${candidate.chain}「${candidate.title}」`;
+if (
+candidate.judgment === "掲載する" &&
+(candidate.reason.startsWith("実施未確認") ||
+candidate.reason.startsWith("公式根拠未確認"))
+) {
+listedCandidates.push(name);
+} else if (
+candidate.judgment === "掲載しない" &&
+candidate.reason.startsWith("破棄")
+) {
+discardedCandidates.push(name);
+} else if (
+candidate.judgment === "未確認" &&
+!remainingUnconfirmed.includes(name)
+) {
+remainingUnconfirmed.push(name);
+}
+}
+}
+const note = `2026-12-27掲載条件変更の適用：未確認59件のうち掲載${listedCandidates.length}件、破棄${discardedCandidates.length}件、未確認として残る${remainingUnconfirmed.length}件。未開見出しと失敗した入口は破棄せず次回更新で開く。`;
+if (changed && !record.notes.includes("2026-12-27掲載条件変更の適用")) {
+record.notes = (
+record.notes ? `${record.notes}\n${note}` : note
+).slice(0, 2000);
+}
+if (changed) {
+normalizeWatchState(state);
+record.carryoverCounts = computeCarryoverCounts(
+comparisonRecord(state),
+record,
+);
+await persistWatchState(ctx, state);
+}
+}
+// Add the two newly listed items to the 2026-12-27 edition
+// (deduplicated by store + title, excluded stores skipped, logo
+// resolved the same way appendEditionItems does).
+const addedItems: string[] = [];
+let logoMissingStores: string[] = [];
+const db = ctx.db<typeof schema>();
+const editions = await db
+.select()
+.from(schema.editions)
+.orderBy(desc(schema.editions.id))
+.limit(1);
+const edition = editions[0];
+let editionItemCount = 0;
+if (edition) {
+const existing = await db
+.select()
+.from(schema.dealItems)
+.where(eq(schema.dealItems.editionId, edition.id))
+.orderBy(asc(schema.dealItems.sortOrder));
+editionItemCount = existing.length;
+if (edition.dateIso === "2026-12-27" && listedCandidates.length > 0) {
+const specs = [
+{
+store: "マクドナルド 磐田バロー店",
+title: "チキンマックナゲット15ピース34.1%off 540円",
+detail: "開催中〜12/28 04:59・磐田市豊島341-1・通常820円→540円",
+url: "https://kupomiru.jp/",
+},
+{
+store: "マックスバリュ磐田西貝塚店",
+title: "トップバリュ タスマニアビーフカレー25%off 298円",
+detail:
+"12/19〜2027/1/3・磐田市西貝塚横須賀道北3690・通常398円→298円・商品により期間が異なる",
+url: "https://www.aeon-hokkaido.jp/corporation/news/157542/",
+},
+];
+const isExcludedItem = await loadExcludedItemMatcher(ctx);
+const seen = new Set(
+existing.map((item) => `${item.store}\n${item.title}`),
+);
+const fresh = specs.filter(
+(spec) =>
+!isExcludedItem(spec.store) &&
+!seen.has(`${spec.store}\n${spec.title}`),
+);
+assertSaleDealsPresent(
+fresh.map((spec) => ({ category: "sale", ...spec })),
+);
+const watchState = await ensureStoredPatrolEntrances(ctx);
+const candidatePlans = fresh.map((spec) => ({
+spec,
+candidates: [
+logoForStore(spec.store)?.url ?? null,
+recordedLogoUrl(watchState, spec.store),
+].filter(
+(url, index, all): url is string =>
+typeof url === "string" &&
+url.length > 0 &&
+all.indexOf(url) === index,
+),
+}));
+const fetchedByUrl = await fetchLogosLimited(ctx, [
+...new Set(candidatePlans.flatMap((plan) => plan.candidates)),
+]);
+const resolved = candidatePlans.map(({ spec, candidates }) => {
+for (const url of candidates) {
+const fetched = fetchedByUrl.get(url);
+if (fetched) return { spec, imageUrl: url, imageBlobKey: fetched.key };
+}
+return {
+spec,
+imageUrl: candidates[0] ?? null,
+imageBlobKey: null as string | null,
+};
+});
+const ordered = existing.map((item) => ({
+id: item.id,
+category: item.category,
+isPreview: item.isPreview === 1,
+}));
+for (const { spec, imageUrl, imageBlobKey } of resolved) {
+const [row] = await db
+.insert(schema.dealItems)
+.values({
+editionId: edition.id,
+category: "sale",
+isPreview: 0,
+isNew: 1,
+isStoreLimited: 0,
+store: spec.store,
+title: spec.title,
+detail: spec.detail,
+url: spec.url,
+imageUrl,
+imageBlobKey,
+imageKind: "logo",
+sortOrder: Number.MAX_SAFE_INTEGER,
+})
+.returning();
+if (!row) throw new Error("追加できませんでした");
+addedItems.push(`${spec.store}「${spec.title}」`);
+let insertAt = -1;
+for (let i = ordered.length - 1; i >= 0; i -= 1) {
+const entry = ordered[i];
+if (entry && entry.category === "sale" && !entry.isPreview) {
+insertAt = i + 1;
+break;
+}
+}
+if (insertAt < 0) insertAt = ordered.length;
+ordered.splice(insertAt, 0, {
+id: row.id,
+category: "sale",
+isPreview: false,
+});
+}
+if (addedItems.length > 0) {
+const statements: BatchItem<"sqlite">[] = ordered.map(
+(entry, index) =>
+db
+.update(schema.dealItems)
+.set({ sortOrder: index })
+.where(eq(schema.dealItems.id, entry.id)),
+);
+const [first, ...rest] = statements;
+if (first) await db.batch([first, ...rest]);
+editionItemCount = ordered.length;
+}
+logoMissingStores = await recordLogoOutcomes(
+ctx,
+resolved.map((entry) => ({
+store: entry.spec.store,
+imageUrl: entry.imageUrl,
+imageBlobKey: entry.imageBlobKey,
+})),
+"2026-12-27",
+);
+}
+}
+ctx.invalidateQueries();
+return {
+listedCandidates,
+discardedCandidates,
+remainingUnconfirmed,
+addedItems,
+candidateCount: record?.candidateCount ?? 0,
+listedCount: record?.listedCandidateCount ?? 0,
+rejectedCount: record?.rejectedCandidateCount ?? 0,
+unconfirmedCount: record?.unconfirmedCandidateCount ?? 0,
+unjudgedCount: record?.unjudgedCandidateCount ?? 0,
+unopenedCount: record?.unopenedHeadlines.length ?? 0,
+failedEntranceCount: record?.failedEntrances.length ?? 0,
+editionItemCount,
 logoMissingStores,
 };
 },
