@@ -19,6 +19,7 @@ ListChecks,
 MapPin,
 Minus,
 Moon,
+Percent,
 Pin,
 Plus,
 Settings,
@@ -48,10 +49,12 @@ function pinKey(category: string, store: string, title: string): string {
 return `${category}\u0000${store}\u0000${title}`;
 }
 
-const CATEGORIES: Array<{ key: Category; label: string }> = [
-{ key: "sale", label: "セール" },
-{ key: "event", label: "イベント" },
-{ key: "new_store", label: "新店" },
+// label names the category in hide/footer wording （この新店を非表示,
+// 非表示にした新店）; tabLabel is the tab's display name only.
+const CATEGORIES: Array<{ key: Category; label: string; tabLabel: string }> = [
+{ key: "sale", label: "セール", tabLabel: "セール" },
+{ key: "event", label: "イベント", tabLabel: "イベント" },
+{ key: "new_store", label: "新店", tabLabel: "新店 / 閉店" },
 ];
 
 function categoryLabel(category: Category): string {
@@ -245,6 +248,10 @@ const DATE_RE =
 
 function isPeriodSegment(segment: string, prevWasPeriod: boolean): boolean {
 if (/^開催中/.test(segment)) return true;
+// A sale whose end date could not be confirmed is listed with the
+// period shown as 終了日不明 (e.g. "12/16〜終了日不明"); that
+// segment is the period line, not a note.
+if (segment.includes("終了日不明")) return true;
 if (/^(今日|明日|明後日)(まで|から|オープン|開店|閉店)/.test(segment))
 return true;
 if (/^\d{1,2}:\d{2}/.test(segment)) return true;
@@ -396,6 +403,9 @@ return dates;
 function itemEndDate(detail: string, editionDateIso: string): number | null {
 const editionDate = new Date(`${editionDateIso}T00:00:00`);
 if (Number.isNaN(editionDate.getTime())) return null;
+// 終了日不明: the end date is unknown even though the start date
+// is written, so the item sorts last instead of by its start date.
+if (detail.includes("終了日不明")) return null;
 const dates = parsePeriodDates(detail, editionDate);
 if (dates.length > 0) return Math.max(...dates);
 const dayMs = 24 * 60 * 60 * 1000;
@@ -1049,6 +1059,8 @@ seq: number;
 text: string;
 error: boolean;
 } | null>(null);
+// Failure of the 割引率の下限 save, shown inside its settings section.
+const [thresholdSaveError, setThresholdSaveError] = useState("");
 const [openItem, setOpenItem] = useState<{ id: number; side: RevealSide } | null>(null);
 const [undo, setUndo] = useState<UndoAction | null>(null);
 
@@ -1100,6 +1112,22 @@ seq: (prev?.seq ?? 0) + 1,
 text: error instanceof Error ? error.message : "保存できませんでした。",
 error: true,
 })),
+onSettled: invalidate,
+});
+
+const updateThreshold = useMutation({
+mutationFn: (args: {
+place: string;
+radiusKm: number;
+centerLat: number;
+centerLng: number;
+discountThresholdPercent: number;
+}) => api.updateSettings(args),
+onSuccess: () => setThresholdSaveError(""),
+onError: (error) =>
+setThresholdSaveError(
+error instanceof Error ? error.message : "保存できませんでした。",
+),
 onSettled: invalidate,
 });
 
@@ -1367,6 +1395,7 @@ onSettled: invalidate,
 
 const place = settings?.place ?? "磐田駅";
 const radiusKm = settings?.radiusKm ?? 5;
+const discountThresholdPercent = settings?.discountThresholdPercent ?? 20;
 const centerLat = settings?.centerLat ?? DEFAULT_CENTER.lat;
 const centerLng = settings?.centerLng ?? DEFAULT_CENTER.lng;
 const conditionChanged =
@@ -1623,7 +1652,7 @@ key={c.key}
 active={category === c.key}
 onClick={() => setCategory(c.key)}
 >
-{c.label}
+{c.tabLabel}
 </TabsTrigger>
 ))}
 </TabsList>
@@ -1681,7 +1710,7 @@ onClick={() => setKeyword("")}
 CATEGORIES.filter((c) => category === c.key).map((c) => {
 const items = filtered;
 return (
-<section key={c.key} aria-label={c.label} className="mt-3">
+<section key={c.key} aria-label={c.tabLabel} className="mt-3">
 <ul className="divide-y divide-[var(--border)] border-y border-[var(--border)]">
 {items.map((item) => (
 <SwipeRow
@@ -1879,6 +1908,18 @@ ui={ui}
 onUiChange={setUi}
 place={place}
 radiusKm={radiusKm}
+discountThresholdPercent={discountThresholdPercent}
+onSaveThreshold={(value) =>
+updateThreshold.mutate({
+place,
+radiusKm,
+centerLat,
+centerLng,
+discountThresholdPercent: value,
+})
+}
+savingThreshold={updateThreshold.isPending}
+thresholdSaveError={thresholdSaveError}
 centerLat={centerLat}
 centerLng={centerLng}
 onSavePlace={(p, r, center) =>
@@ -3639,6 +3680,10 @@ ui,
 onUiChange,
 place,
 radiusKm,
+discountThresholdPercent,
+onSaveThreshold,
+savingThreshold,
+thresholdSaveError,
 centerLat,
 centerLng,
 onSavePlace,
@@ -3653,6 +3698,10 @@ ui: UiSettings;
 onUiChange: (ui: UiSettings) => void;
 place: string;
 radiusKm: number;
+discountThresholdPercent: number;
+onSaveThreshold: (value: number) => void;
+savingThreshold: boolean;
+thresholdSaveError: string;
 centerLat: number;
 centerLng: number;
 onSavePlace: (place: string, radiusKm: number, center: LatLng) => void;
@@ -3665,6 +3714,9 @@ lat: centerLat,
 lng: centerLng,
 });
 const [draftRadius, setDraftRadius] = useState(radiusKm);
+const [draftThreshold, setDraftThreshold] = useState(
+discountThresholdPercent,
+);
 const [placeError, setPlaceError] = useState("");
 // Save result shown inside this section; cleared when the drawer
 // opens or the draft is edited again.
@@ -3693,11 +3745,12 @@ if (open && !wasOpen.current) {
 setDraftPlace(place);
 setDraftCenter({ lat: centerLat, lng: centerLng });
 setDraftRadius(radiusKm);
+setDraftThreshold(discountThresholdPercent);
 setPlaceError("");
 setSaveMessage(null);
 }
 wasOpen.current = open;
-}, [open, place, radiusKm, centerLat, centerLng]);
+}, [open, place, radiusKm, discountThresholdPercent, centerLat, centerLng]);
 
 useEffect(() => {
 if (placeSaveMessage) {
@@ -3802,6 +3855,45 @@ saveMessage.error
 }
 >
 {saveMessage.text}
+</p>
+)}
+</DrawerRow>
+
+<DrawerRow
+icon={<Percent aria-hidden />}
+label="割引率の下限"
+expanded={section === "threshold"}
+onToggle={() => toggle("threshold")}
+>
+<label
+htmlFor="discount-threshold-slider"
+className="block text-base font-bold leading-[1.5]"
+>
+{draftThreshold}%
+</label>
+<Slider
+id="discount-threshold-slider"
+aria-label="割引率の下限（%）"
+min={0}
+max={90}
+step={5}
+value={draftThreshold}
+onValueChange={setDraftThreshold}
+/>
+<div aria-hidden className="flex justify-between text-sm text-[var(--dim)]">
+<span>0%</span>
+<span>90%</span>
+</div>
+<Button
+className="mt-3 w-full"
+disabled={savingThreshold}
+onClick={() => onSaveThreshold(draftThreshold)}
+>
+保存
+</Button>
+{thresholdSaveError && (
+<p role="alert" className="mt-2 text-base font-bold text-[var(--warn-text)]">
+{thresholdSaveError}
 </p>
 )}
 </DrawerRow>

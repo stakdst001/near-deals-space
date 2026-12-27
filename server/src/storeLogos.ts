@@ -305,6 +305,20 @@ export const STORE_LOGOS: Record<string, StoreLogo> = {
   "スマートクール": logo(
     "https://smartcool-iwata.com/wp-content/themes/smartcool-triple/images/common/new_logo2_pc.png",
   ),
+  // Added 2026-12-19: both were listed with an empty image.
+  // 「店名 ロゴ」 image search, visually verified, preflight-fetched
+  // 200 image with a cross-origin referer. THE SHOP TK is the
+  // commercial-facility tenant-guide logo (the operator WORLD's own
+  // logo file is the same brand's stacked wordmark); Tokyo Glass
+  // Company is the さんすて福山 shop-guide logo, and the Iwata store
+  // is the "-gallery-" format named in the logo
+  // (ららぽーと磐田 shop news names it Tokyo Glass Company -gallery-).
+  "THE SHOP TK": logo(
+    "https://www.donki.com/shared/img//store/st_tenant/7711/2021021216131089791.jpg",
+  ),
+  "Tokyo Glass Company": logo(
+    "https://sun-ste.com/images/shop/1615525900/1615525900_1.jpg",
+  ),
 };
 
 /**

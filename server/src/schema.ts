@@ -10,6 +10,10 @@ export const settings = sqliteTable("settings", {
   /** User-chosen name for the center place, e.g. "磐田駅" or "自宅". */
   place: text("place").notNull(),
   radiusKm: integer("radius_km").notNull(),
+  /** 割引率の下限（%）: 0-90 in steps of 5, default 20. The morning refresh lists only candidates whose effective discount rate is at or above this value; changing it does not change the current edition. */
+  discountThresholdPercent: integer("discount_threshold_percent")
+    .notNull()
+    .default(20),
   /** Center coordinates picked on the map in settings; null only for legacy rows whose center was never resolved. */
   centerLat: real("center_lat"),
   centerLng: real("center_lng"),
@@ -255,23 +259,62 @@ export const genreBuildStates = sqliteTable("genre_build_states", {
  * radius, target municipalities), the nationwide and regional patrol
  * lists with entrance URLs (the regional list is rebuilt when the
  * combination of target municipalities changes), official logos per
- * store name and unconfirmed logos, match candidates (event date, start time, competition, matchup, venue name/address, distance, spectating evidence, entrance, checked time; merged on date + start time + competition + matchup + venue), candidates still unconfirmed
- * (checked first next run), and per-refresh records (opened entrance
- * URLs, checked time, every candidate extracted before filtering with
- * its judgment 掲載する/掲載しない/未確認, per-entrance candidate vs
- * extracted counts, candidate tallies, keywords with
- * returned/checked counts, unchecked entrances, sources, rejected
- * items with reasons).
+ * store name and unconfirmed logos, match candidates (event date, start time, competition, matchup, venue name/address, distance, spectating evidence, entrance, checked time; merged on date + start time + competition + matchup + venue), candidates still unconfirmed or
+ * unjudged, unopened headlines and failed entrances carried to the
+ * next run (read through getWatchState view="carryover" by kind),
+ * and per-refresh records (opened entrance URLs, checked time,
+ * every candidate extracted before filtering with its judgment
+ * 掲載する/掲載しない/未確認/未判定, per-entrance
+ * headline/opened/unopened/reason-recorded counts and the unopened
+ * list, failed entrances with consecutive failure counts,
+ * previous-vs-current resolved/remaining/new counts, candidate
+ * tallies, keywords with returned/checked counts, unchecked
+ * entrances, sources, rejected items with reasons, and
+ * incomplete-save reasons with the rejected mismatches).
  * Written by the morning refresh agent through saveWatchState.
  * The latest record's candidate breakdown is read back through
  * getWatchState view=candidateBreakdown (judgment filter, paged);
- * unconfirmedCandidates is derived from that record's 未確認
- * candidates so the list, breakdown, and tallies always agree.
+ * unconfirmedCandidates and unjudgedCandidates are derived from that
+ * record's 未確認 and 未判定 candidates so the lists, breakdown, and
+ * tallies always agree. saveWatchState rejects a record whose
+ * headline counts, unopened list, unconfirmed/unjudged records, or
+ * previous carryover do not reconcile; the same mismatch rejected
+ * twice may then be saved incomplete (complete false).
  */
 export const watchState = sqliteTable("watch_state", {
   id: integer("id").primaryKey(),
   state: text("state").notNull(),
   updatedAt: integer("updated_at", { mode: "timestamp_ms" })
+    .notNull()
+    .$defaultFn(() => new Date()),
+});
+
+/**
+ * Append-only log of every refresh attempt, one row per stage, never
+ * overwritten or deleted: 開始 (recorded by the space when it wakes
+ * the refresh worker, with the worker's real task_id), the worker's
+ * own progress stages recorded through recordRefreshProgress
+ * （担当開始 / 進捗 with the entrance name in reason / 判定保存前 /
+ * 判定保存後 / 版保存前 / 失敗 with its reason), and the
+ * space-recorded 判定保存成功 (saveWatchState succeeded), 版保存成功
+ * (replaceEdition succeeded), ゲート不通過 (replaceEdition rejected
+ * the edition because that date's candidate breakdown was not
+ * saved), and 再実行開始 (refreshDeals called with
+ * source="watchdog" actually started a new refresh). A refresh
+ * counts as running while the latest row is under 30 minutes old
+ * and its stage is neither 失敗 nor 版保存成功, so a
+ * worker that vanishes mid-run leaves its last stage and time here
+ * instead of no record at all. Read through getRefreshLog.
+ */
+export const refreshLog = sqliteTable("refresh_log", {
+  id: integer("id").primaryKey({ autoIncrement: true }),
+  /** Stage name, e.g. 開始 / 担当開始 / 進捗 / 判定保存成功 / 版保存成功 / ゲート不通過 / 再実行開始 / 失敗. */
+  stage: text("stage").notNull(),
+  /** Reason or what was missing, when there is one. */
+  reason: text("reason"),
+  /** The refresh worker's real task_id, when known (never the fixed string "pending"). */
+  taskId: text("task_id"),
+  createdAt: integer("created_at", { mode: "timestamp_ms" })
     .notNull()
     .$defaultFn(() => new Date()),
 });
