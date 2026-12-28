@@ -319,6 +319,30 @@ export const STORE_LOGOS: Record<string, StoreLogo> = {
   "Tokyo Glass Company": logo(
     "https://sun-ste.com/images/shop/1615525900/1615525900_1.jpg",
   ),
+  // Added 2026-12-28: both were listed on the sale tab with no
+  // icon. Sale items are chain stores, so a logo exists and is
+  // searched for until found (official site, commercial-facility
+  // shop page, official SNS, official press release, operator, in
+  // that order). がブリチキン。 official site
+  // (https://gabuchiki.com/) was checked first; its only raster
+  // logo is the 70px app icon with no store name, so the
+  // commercial-facility tenant logo (アリオ川口 shop page, the
+  // からあげ、定食、丼 format matching the ららぽーと磐田 branch)
+  // is used. エクシアホワイトニング: the operator site
+  // (https://ecxia-inc.com/) was checked first and has no
+  // fetchable raster logo; this is the ecxia white branch site's
+  // header logo. Both found by 「店名 ロゴ」 image search,
+  // visually verified, and preflight-fetched 200 image/png with a
+  // cross-origin referer.
+  "がブリチキン。": logo(
+    "https://kawaguchi.ario.jp/app/17/img//tenant/1700000125/logo_gaburi_s.png",
+  ),
+  "がブリチキン": logo(
+    "https://kawaguchi.ario.jp/app/17/img//tenant/1700000125/logo_gaburi_s.png",
+  ),
+  "エクシアホワイトニング": logo(
+    "https://ecxiawhite-kmamarine.com/wp-content/uploads/2025/02/logo.png",
+  ),
 };
 
 /**

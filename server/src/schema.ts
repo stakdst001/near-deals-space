@@ -277,9 +277,21 @@ export const genreBuildStates = sqliteTable("genre_build_states", {
  * unconfirmedCandidates and unjudgedCandidates are derived from that
  * record's 未確認 and 未判定 candidates so the lists, breakdown, and
  * tallies always agree. saveWatchState rejects a record whose
- * headline counts, unopened list, unconfirmed/unjudged records, or
- * previous carryover do not reconcile; the same mismatch rejected
- * twice may then be saved incomplete (complete false).
+ * headline counts, unopened list, unconfirmed/unjudged records,
+ * previous carryover, declared candidate tallies, or per-entrance /
+ * per-candidate record items do not reconcile; the same mismatch
+ * rejected twice may then be saved incomplete (complete false),
+ * with the missing item names kept for the review condition. The
+ * state also holds the opening ratio (openingRatio 2対1/1対1) and
+ * fetch-time allocation (allocationShare 通常/60%側) with their
+ * switch history, and the one-time migration record
+ * (migrationDone / migrationIncomplete) for unopened headlines
+ * whose detail URL could not be re-fetched. Unopened-headline
+ * identity is entrance + normalized detail URL + headline date
+ * (or entrance + headline + date without a detail URL), merged
+ * duplicates carry their count, and resolved/remaining/new/
+ * disappeared counts (per kind and per entrance) are read through
+ * getRefreshLog.
  */
 export const watchState = sqliteTable("watch_state", {
   id: integer("id").primaryKey(),

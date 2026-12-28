@@ -769,6 +769,42 @@ throw new Error(
 }
 }
 
+/**
+ * Sale items are chain stores, so a logo icon always exists and is
+ * searched for until found: official site, commercial-facility shop
+ * page, official SNS, official press release, operator, in that
+ * order. A sale item must never be saved without its icon — the
+ * 2026-12-28 edition listed がブリチキン。 and
+ * エクシアホワイトニング sales with an empty image because the
+ * search stopped early. This save-time check rejects the whole save
+ * while any sale item has no fetched logo (imageUrl empty and no
+ * recorded logo, or every candidate URL failed to fetch), naming
+ * the stores so the refresh records the sources it searched in
+ * logoUnconfirmed, keeps searching until the logo is found, and
+ * saves again. Event and new-store items (マルシェ, independent
+ * stores) may still render the initial-letter fallback.
+ */
+function assertSaleLogosPresent(
+items: Array<{
+category: string;
+store: string;
+title: string;
+imageBlobKey: string | null;
+}>,
+): void {
+const missing = items.filter(
+(item) => item.category === "sale" && !item.imageBlobKey,
+);
+if (missing.length > 0) {
+const names = missing
+.map((item) => `${item.store}「${item.title}」`)
+.join("、");
+throw new Error(
+`ロゴアイコンが付いていないセール項目があるため保存しませんでした：${names}。セール情報はチェーン店のため、公式サイト、商業施設の店舗ページ、公式SNS、公式プレスリリース、運営会社の順に、アイコンが見つかるまで探してください。探した情報源（種類・URL・検索した言葉・探した日）を logoUnconfirmed に記録し、見つけたロゴを imageUrl と storeLogos に記録してから保存し直してください。アイコンなしでセールを保存したり、その項目を外して済ませたりしないでください`,
+);
+}
+}
+
 async function storeEdition(
 ctx: Ctx,
 edition: {
@@ -825,6 +861,9 @@ imageUrl: candidates[0] ?? null,
 imageBlobKey: null as string | null,
 };
 });
+// A sale item without a fetched logo rejects the whole edition
+// before anything is written; the previous edition stays visible.
+assertSaleLogosPresent(resolvedItems);
 // 新着判定: compare against the previous stored edition. Same store +
 // same title yesterday means not new. With no previous edition (first
 // save) nothing is marked new. A same-day re-save carries the flags
@@ -970,7 +1009,13 @@ centerText
 ? `「${place}」（中心座標：${centerText}）から半径${radiusKm}km圏内のお得情報を、今日（${today}、Asia/Tokyo）分として調べてください。保存の順序は、まず saveWatchState で候補内訳を保存し、返り値の saved が true になってから replaceEdition で一覧を保存すること。未開見出し、未判定候補、失敗した入口、不完全である理由が残っていても、その日の候補内訳が保存されていれば版を保存できます。その日の候補内訳が保存されていない場合だけ replaceEdition が保存を拒否します。`
 : `「${place}」から半径${radiusKm}km圏内のお得情報を、今日（${today}、Asia/Tokyo）分として調べてください。保存の順序は、まず saveWatchState で候補内訳を保存し、返り値の saved が true になってから replaceEdition で一覧を保存すること。未開見出し、未判定候補、失敗した入口、不完全である理由が残っていても、その日の候補内訳が保存されていれば版を保存できます。その日の候補内訳が保存されていない場合だけ replaceEdition が保存を拒否します。`,
 "",
-"【必ず開く入口】次の入口は保存済みの巡回入口です。毎朝すべて開き（開けない場合は理由付きで uncheckedEntrances に記録）、入口ごとに開いたURL・確認日時・候補数／抽出数を entranceCandidateCounts に記録してください。商業施設入口はショップニュース等の詳細ページまで開き、テナントセール・イベント・新店を候補に記録してください。入口ごとに、見出し数（headlineCount。一覧ページを開いた時点で抽出した見出しの数とし、取得中に増えた見出しは次回の対象とする）、詳細を開いた件数（openedDetailCount）、未開件数（unopenedCount）、重複・対象外・終了・判定済みとして理由を記録した件数（duplicateCount、outOfScopeCount、endedCount、judgedCount）を記録し、開いた詳細ページのURLを openedUrls に全部入れてください。見出し数は開いた件数と未開件数と理由を記録した件数の合計と合わせ、開けなかった見出しは未開見出しの一覧（unopenedHeadlines。入口名、見出し、詳細URL（分かる場合）、一覧での位置、見出しの日付）に記録してください。詳細ページを開く順番と取得45分上限は指示文の決まりに従ってください。",
+"【必ず開く入口】次の入口は保存済みの巡回入口です。毎朝すべて開き（開けない場合は理由付きで uncheckedEntrances に記録）、入口ごとに開いたURL・確認日時・候補数／抽出数を entranceCandidateCounts に記録してください。商業施設入口はショップニュース等の詳細ページまで開き、テナントセール・イベント・新店を候補に記録してください。入口ごとに、見出し数（headlineCount。一覧ページを開いた時点で抽出した見出しの数とし、取得中に増えた見出しは次回の対象とする）、詳細を開いた件数（openedDetailCount）、未開件数（unopenedCount）、重複・対象外・終了・判定済みとして理由を記録した件数（duplicateCount、outOfScopeCount、endedCount、judgedCount）、前回未開を開いた件数（previousUnopenedOpenedCount）、新しい見出しを開いた件数（newHeadlineOpenedCount）を記録し、開いた一覧ページのURLは入口一覧のURLと違う場合だけ openedListUrl に記録し、開いた詳細ページのURLを openedUrls に全部入れてください。見出し数は開いた件数と未開件数と理由を記録した件数の合計と合わせ、開けなかった見出しは未開見出しの一覧（unopenedHeadlines。入口名 entranceName、見出し headline、見出しの日付 headlineDate（ISO形式、ない場合は空）、一覧での位置 position、一覧ページのURL listUrl、詳細URL detailUrl（分からない場合は空と detailUrlUnknownReason に理由）、最初に記録した日付 firstRecordedDateIso、最後に確認した日付 lastConfirmedDateIso、同じ同一性の件数 count）に記録してください。詳細URLが分からない見出しも未開見出しとして残し、入口の失敗にはしないでください。詳細URLの取り直しは、その入口の一覧ページを開くときに1回だけ行い、アクセス制限を受けたホストでは行わないでください。一覧ページの見出しだけで詳細を開かずに数えてよいのは、終了・重複・対象外・判定済みの決まりに当たる場合だけです。詳細ページを開く順番と取得45分上限は指示文の決まりに従ってください。",
+...(watchState.migrationIncomplete.length > 0
+? [
+"",
+`【不完全な移行】詳細URLを取り直せなかった未開見出しが${watchState.migrationIncomplete.reduce((sum, entry) => sum + entry.count, 0)}件残っています（${watchState.migrationIncomplete.map((entry) => `入口「${entry.entranceName}」見出し「${entry.headline}」${entry.count}件：${entry.reason}`).join("／")}）。その入口の一覧ページを開いて照合し、見出しの文面と見出しの日付が一致するものは詳細URLを取り直して記録してください。一覧に現れない見出しは、消えたものとして数え、不完全な移行の記録（migrationIncomplete）から消してください。`,
+]
+: []),
 ...requiredEntranceLines,
 ...(missingCreationKinds.length > 0
 ? [
@@ -993,10 +1038,10 @@ NEWS_REFRESH_INSTRUCTION,
 centerText
 ? `- 中心は利用者が地図で選んだ座標（${centerText}）、半径は${radiusKm}km。「${place}」は利用者が付けた呼び名であり、地名とは限らない（例：「自宅」）。名前から場所を推測せず、必ずこの座標を中心にすること。店舗・施設の住所をジオコーディングし、中心座標からの直線距離が半径${radiusKm}km以内かを確認して、圏外のものは載せない。圏内か確認できないものも載せない。市区町村名は中心座標と半径の円から特定する。`
 : `- 中心は「${place}」、半径は${radiusKm}km。店舗・施設の住所で、中心から半径${radiusKm}km以内かを確認し、圏外のものは載せない。圏内か確認できないものも載せない。`,
-"- 記録の保存先：まず getWatchState に view=\"carryover\" と kind（unconfirmed、unjudged、unopened、failedEntrances）と limit=20 を渡し、種類ごとに offset を20ずつ進めて返る件数が20件未満になるまで読み、total と照合する（recordVersion が変わったらその種類を最初から読み直す。entrances が入口一覧で、入口名はその名前をそのまま使う）。あわせて getWatchState で前回の記録（チェーン単位の確認用一覧、候補、未確認候補 unconfirmedCandidates、未判定候補 unjudgedCandidates、チェーン確認の残り、未確認の範囲、前回の中心地点・半径・対象市区町村、全国共通と地域ごとの巡回リスト patrolList、店ごとの公式ロゴ記録 storeLogos、ロゴ未確認 logoUnconfirmed）を読む。候補の内訳だけを読み戻す場合は getWatchState に view は candidateBreakdown、judgment は 掲載しない か 未確認 か 未判定（全件なら省略）、offset と limit（既定8件）を渡し、nextOffset で続きを読む。candidateBreakdown の candidateCount・listedCount・rejectedCount・unconfirmedCount・unjudgedCount は内訳から数えた件数で、total は絞り込んだ件数。前回の対象市区町村と今回の対象市区町村（中心地点から半径の円と重なる市区町村）を比べ、組み合わせが変わっていたら指示どおり地域リストを作り直す。replaceEdition の前に必ず saveWatchState で記録全体を保存し、返り値の saved が true であることを確認してから replaceEdition を呼ぶ（saved が false の場合は mismatches の合わない入口・候補・件数を1回直して保存し直す。同じ入口または候補について同じ種類の不一致（mismatchType）で再び弾かれた場合だけ、記録の complete に false、不完全である理由（incompleteReasons）に弾かれた内容を入れて保存し直すことができ、その場合は版を保存できるが完全とは記録されない。途中で止まった場合も、未確認の範囲を記録して saveWatchState で保存する）。候補内訳の checkedAt はサーバーが保存時刻（Asia/Tokyo）で記録する。巡回リストは入口URLと一緒に patrolList.nationwide（全国共通）と patrolList.regional（地域ごと）へ記録し、各入口で確認するタブを categories（sale＝セール、event＝イベント、new_store＝新店。複数タブで確認する入口は全部）に記録し、入口の種類を kind に記録し、確認する曜日を checkWeekdays（月、火、水、木、金、土、日の一覧）、曜日以外の確認条件を checkRule（『祝日』『月末』『毎月1日』のような日本語の条件文。条件がない場合は空）に記録する（週替わり価格・飲食チェーン公式・デリバリー・決済連携・クーポンまとめ・グルメニュース・チラシ集約は categories は sale、商業施設は sale・event・new_store の全部、試合は event。既存の入口は置き換えず新しい入口を足す）。patrolList.targetMunicipalities、regionalBuiltAt、regionalStatus、lastMonthlyReviewDateIso と condition.targetMunicipalities も更新する。records には毎回、開いた入口URL（openedUrls）、確認日時（checkedAt）、抽出した候補の数（extractedCandidateCount）、候補の全件と判定（candidates）、入口ごとの候補数と抽出数（entranceCandidateCounts）、候補数・掲載数・掲載しなかった数・未確認数・未判定数（candidateCount、listedCandidateCount、rejectedCandidateCount、unconfirmedCandidateCount、unjudgedCandidateCount）、未開見出しの一覧（unopenedHeadlines）、片付けた見出し（cleanedHeadlines。理由は重複・対象外・終了・判定済み）、失敗した入口（failedEntrances。入口名、失敗の内容、時刻、代替として調べた公式情報源のURL（代替を調べなかった場合は『なし』）、連続失敗回数、見出し数が分からない場合は headlineCountKnown=false）、入口ごとの結果（entranceOutcomes。成功・失敗・廃止・移転・確認対象でない）、掲載しなかった候補と理由（rejected）、未確認の入口（uncheckedEntrances）と検索ワード、検索ごとの返却件数と確認件数（keywords の returnedCount と checkedCount。Instagram話題検索の検索語・返却件数・確認件数も keywords に入れ、抽出した候補と掲載しなかった理由は candidates と rejected に、検索で返らなかった投稿がある旨と終わらなかった分は uncheckedScope に記録する）、ロゴが確認できなかった店名（logoUnconfirmedStores）を記録する。getEdition で前日の一覧と非表示にした項目を見る。店舗単位のお店リストは作らない。",
-"- 候補の記録：セール用の巡回入口の1ページ目にある候補（割引、半額、%OFF、プライチ、1個買うと1個もらえる、還元、無料、特別価格、特価、値下げ、お得、円引き、増量、ポイント倍、セール、祭り、キャンペーンのいずれかが書かれた企画。割引率や通常価格が書かれていないものも含む）は、掲載条件で落とす前に全件を saveWatchState の records の最新1件の candidates に記録する。各候補には chain（チェーン名）、title（企画名）、target（対象商品。対象商品がない企画は対象店舗または支払方法）、condition（条件）、period（期間。入口に書かれていない場合は空にして期間未確認とする）、entrances（見つけた入口。複数入口にある同じ候補は1件にまとめて全部書く）、url（記事のURL。記事URLがない場合は見つけた入口のURLを書き、空にしない）、judgment（掲載する／掲載しない／未確認／未判定のいずれか1つ）、entranceName（最初に見つかった入口名。引継ぎ表示の入口一覧にある名前をそのまま使う）、detailUrl（候補を特定する詳細URL）、storeName（店舗名）、periodStartIso・periodEndIso（開始日・終了日）、firstRecordedDateIso（最初に記録した日。前回から続く候補はその日を引き継ぐ）、category（sale／event／new_store。商業施設入口のイベント・新店・移転・リニューアル・閉店候補も記録する）、chainJudgment（チェーン判定）、radiusJudgment（半径判定）、hiddenCheck（非表示照合の結果。非表示項目・表示しないお店に当たるものは再表示せず掲載しない理由として記録する）、evidenceUrl（根拠リンク。ない候補は掲載しない）、calculation（実質割引率の計算に使った金額）、isFirstExtracted（今回初めて抽出した候補なら true）を全候補に書く。繰り返し規則（毎週○曜日、毎月○日等）がある候補は recurrenceRule に規則、periodStartIso と periodEndIso に規則から計算した直近の実施期間を書く（実施中は通常掲載、開始前は予告掲載、開始日が7日より先のものは候補として記録して掲載しない判定とし、理由に開始が7日より先であることを書き、7日以内になった朝に掲載判定する。割引率が詳細でも確認できない候補は未確認として次回最初に確認する）。1つの告知に期間が切り替わる複数の回がある場合は期間ごとに別候補として全部記録し、各回に roundTotal（告知内の回総数）、roundRecordedCount（記録した回数）、periodStartIso と periodEndIso（その回の期間）を書く（実施中と開始日が14日以内の回は掲載判定し、14日より先の回は候補として記録して掲載しない判定とし、理由に開始が14日より先であることを書き、14日以内になった朝に掲載判定する。開始前の回は予告掲載し、割引率や対象商品が未発表の回は未確認として次回最初に確認し、予告掲載した回は開始日当日に通常掲載へ切り替える。入口から告知が消えても記録した候補を根拠リンクで再確認する）。対象店舗が未確認の全国・チェーン全体の企画は、公式キャンペーンページの対象店舗一覧リンク、公式対象店舗一覧、決済・アプリ事業者の公式ページ（関係する場合のみ）、チェーン公式店舗ページ、商業施設の店舗ページの順に確認し、確認できた時点で残りは省略してよい。対象店舗確認済みとするのは、半径内の店舗名と住所が対象一覧にある場合、または公式ページに対象範囲が明記され半径内店舗がその範囲に入り、対象外一覧が存在する場合はその一覧にない場合だけとし、確認に使った情報源名とURLを targetStoreCheck に書く。複数店舗の一部だけが対象の場合は対象店舗だけを記録する。確認できない場合は未確認とし、未確認項目と試した情報源名・URLを記録して次回最初に確認する。一部対象外店舗ありという記載だけで落とさない。掲載は実質割引率が割引率の下限以上、チェーン店のみ、半径内、表示しないお店・非表示照合、根拠リンクの全条件を満たす場合だけとする。同じ店舗・同じ内容・同じ期間の候補は1件に統合し、見つけた入口をすべて entrances に書く。これらの候補も入口ごとの照合と候補内訳に含める。掲載しない場合は reason に理由を書く。未確認は、不足する項目ごとに決めた情報源を調べ終えたうえで項目が決まらない場合だけとし、missingItems と uncheckedItems（不足する項目）、sourceChecks（情報源の種類、調べた情報源のURLまたは公式サイト内で検索した言葉と検索結果の題名、確認した日付、分かったことと分からなかったこと）、triedSources（試した情報源。公式のものを先に試し、見られなかった情報源はその旨も書き、今日の日付 YYYY-MM-DD を含める）を書く。調べた記録と分からなかった項目がない記録では未確認と判定しない。未判定は情報源をまだ調べ終えていない場合だけとし、nextSourceKind（次に調べる情報源の種類）を書く。終了日不明で掲載を続ける候補は recheckFailedDays（再確認できなかった日数。再確認できた日に0へ戻す）を書く。前回の未確認候補・未判定候補・未開見出し・失敗した入口は、今回の記録に判定・片付け・未開一覧・失敗記録・入口の成功記録・廃止または移転の記録のいずれかとして必ず現れるようにする（現れない場合は前回記録の欠落として保存が弾かれる）。未確認一覧 unconfirmedCandidates と未判定一覧 unjudgedCandidates はサーバーが最新 records の候補から作るため、それだけに残さない。重複した候補はサーバーが統合する。企画期間が終わった未確認候補と、最初に記録した日から7日たっても期間が確認できない未確認候補は、今回の candidates に掲載しない（reason に企画期間終了、または7日たっても期間未確認と書く）として記録し、未確認一覧から外す。ただし新店・閉店の日付未定候補には7日の決まりを適用せず、入口から消えたら外す。入口ごとの候補数と抽出した候補数は entranceCandidateCounts（entrance、url、candidateCount＝入口で数えた候補数、extractedCount＝抽出した候補数、note、kind＝入口の種類、checkedAt＝確認日時、openedUrls＝その入口で開いたURL、headlineCount＝一覧ページを開いた時点で抽出した見出し数、openedDetailCount＝詳細を開いた件数、unopenedCount＝未開件数、duplicateCount・outOfScopeCount・endedCount・judgedCount＝重複・対象外・終了・判定済みとして理由を記録した件数）に記録して照合し、見出し数が開いた件数と未開件数と理由を記録した件数の合計と合い、未開件数が unopenedHeadlines のその入口の件数と合うようにし、複数入口で同じ候補を見つけた場合は入口ごとの抽出数には各入口で1件と数えて候補記録は1件にまとめ、差がある場合は入口をもう1回確認し、照合できない差分は未確認として note と uncheckedScope に記録したうえで一覧を保存する（表示しないお店・非表示・重複の照合は保存前に必ず行う）。検索上限120回に達した場合は未処理分を未確認の範囲として記録して次回最初に確認し、確認の優先順位は前回未確認、終了が近いもの、開始が近い予告、割引率が大きいもの、入口の掲載順の順とする。候補数・掲載数・掲載しなかった数・未確認数・未判定数は candidateCount、listedCandidateCount、rejectedCandidateCount、unconfirmedCandidateCount、unjudgedCandidateCount に記録する（サーバーが candidates の判定から数え直し、saveWatchState の返り値でも返す。前回分と今回分の解消・残り・新規はサーバーが carryoverCounts に記録する）。商業施設入口で候補がある場合は、ショップニュース等の詳細ページURLをその入口の openedUrls に含め、候補の entrances にその入口名を書く（候補0件の商業施設入口は、詳細告知がなかった旨を note に書く）。必須種類（週替わり価格・商業施設・飲食チェーン公式・デリバリー・決済連携・試合）の入口はすべて、入口別記録か理由付きの uncheckedEntrances のどちらかに必ず入れる。試合候補は category を event とし、chain にチーム名、title に対戦カード、eventDate（開催日 YYYY-MM-DD）、startTime（開始時刻）、competition（大会名）、matchup（対戦カード）、venueName（会場名）、venueAddress（住所）、distance（中心地点からの距離）、evidenceUrl（根拠リンク）、spectatingEvidence（一般客が会場で観戦できることの根拠）、entrances（入口名）、checkedAt（確認日時）、judgment（判定）、掲載しない場合は reason、未確認の場合は uncheckedItems を記録する。同じ試合は開催日・開始時刻・大会名・対戦カード・会場で1件に統合し、ダブルヘッダーは分ける。非表示にした試合は再表示せず掲載しない理由として記録する。週1回月曜日に試合入口を開いて1か月以内の試合を候補抽出し、毎朝は掲載中試合の延期・中止・会場変更と7日以内の新規発表だけ確認する。更新を終える前に、候補の全件に判定が付いているかと、saveWatchState の返り値 saved が true かを確認する。",
+"- 記録の保存先：まず getWatchState に view=\"carryover\" と kind（unconfirmed、unjudged、unopened、failedEntrances）と limit=20 を渡し、種類ごとに offset を20ずつ進めて返る件数が20件未満になるまで読み、total と照合する（recordVersion が変わったらその種類を最初から読み直す。entrances が入口一覧で、入口名はその名前をそのまま使う）。あわせて getWatchState で前回の記録（チェーン単位の確認用一覧、候補、未確認候補 unconfirmedCandidates、未判定候補 unjudgedCandidates、チェーン確認の残り、未確認の範囲、前回の中心地点・半径・対象市区町村、全国共通と地域ごとの巡回リスト patrolList、店ごとの公式ロゴ記録 storeLogos、ロゴ未確認 logoUnconfirmed）を読む。候補の内訳だけを読み戻す場合は getWatchState に view は candidateBreakdown、judgment は 掲載しない か 未確認 か 未判定（全件なら省略）、offset と limit（既定8件）を渡し、nextOffset で続きを読む。candidateBreakdown の candidateCount・listedCount・rejectedCount・unconfirmedCount・unjudgedCount は内訳から数えた件数で、total は絞り込んだ件数。件数の比較元は、最新の版の日付より前の日付で保存された版のうち最も新しいもの（comparisonEditionDate）であり、同日の再実行でもその日の版自身とは比べない。開く割合（openingRatio。「2対1」または「1対1」）と配分（allocationShare。「通常」または「60%側」）は記録の値を読み、記録に値がない最初の更新は2対1と通常の配分で開く。切り替えは未開見出しの合計を比較元の版の合計と比べて翌日の更新から適用し、切り替えの履歴（openingRatioHistory。日付、切り替え前、切り替え後、未開見出しの合計）も記録する。再実行のときは、直前の試行で保存された記録と比べて、判定、理由、不足する項目、調べた情報源、未開・失敗の状態のいずれかが変わった項目を新しい内容で記録してから版を保存する（保存は全項目を送り、変わっていない項目は保存側がそのまま残す）。前回の対象市区町村と今回の対象市区町村（中心地点から半径の円と重なる市区町村）を比べ、組み合わせが変わっていたら指示どおり地域リストを作り直す。replaceEdition の前に必ず saveWatchState で記録全体を保存し、返り値の saved が true であることを確認してから replaceEdition を呼ぶ（saved が false の場合は mismatches の合わない入口・候補・件数を1回直して保存し直す。同じ入口または候補について同じ種類の不一致（mismatchType）で再び弾かれた場合だけ、記録の complete に false、不完全である理由（incompleteReasons）に弾かれた内容を入れて保存し直すことができ、その場合は版を保存できるが完全とは記録されない。途中で止まった場合も、未確認の範囲を記録して saveWatchState で保存する）。候補内訳の checkedAt はサーバーが保存時刻（Asia/Tokyo）で記録する。巡回リストは入口URLと一緒に patrolList.nationwide（全国共通）と patrolList.regional（地域ごと）へ記録し、各入口で確認するタブを categories（sale＝セール、event＝イベント、new_store＝新店。複数タブで確認する入口は全部）に記録し、入口の種類を kind に記録し、確認する曜日を checkWeekdays（月、火、水、木、金、土、日の一覧）、曜日以外の確認条件を checkRule（『祝日』『月末』『毎月1日』のような日本語の条件文。条件がない場合は空）に記録する（週替わり価格・飲食チェーン公式・デリバリー・決済連携・クーポンまとめ・グルメニュース・チラシ集約は categories は sale、商業施設は sale・event・new_store の全部、試合は event。既存の入口は置き換えず新しい入口を足す）。patrolList.targetMunicipalities、regionalBuiltAt、regionalStatus、lastMonthlyReviewDateIso と condition.targetMunicipalities も更新する。records には毎回、開いた入口URL（openedUrls）、確認日時（checkedAt）、抽出した候補の数（extractedCandidateCount）、候補の全件と判定（candidates）、入口ごとの候補数と抽出数（entranceCandidateCounts）、候補数・掲載数・掲載しなかった数・未確認数・未判定数（candidateCount、listedCandidateCount、rejectedCandidateCount、unconfirmedCandidateCount、unjudgedCandidateCount）、未開見出しの一覧（unopenedHeadlines）、片付けた見出し（cleanedHeadlines。理由は重複・対象外・終了・判定済み）、開く割合（openingRatio）と配分（allocationShare）、失敗した入口（failedEntrances。入口名、失敗の内容、時刻、代替として調べた公式情報源のURL（代替を調べなかった場合は『なし』）、連続失敗回数、見出し数が分からない場合は headlineCountKnown=false）、入口ごとの結果（entranceOutcomes。成功・失敗・廃止・移転・確認対象でない）、掲載しなかった候補と理由（rejected）、未確認の入口（uncheckedEntrances）と検索ワード、検索ごとの返却件数と確認件数（keywords の returnedCount と checkedCount。Instagram話題検索の検索語・返却件数・確認件数も keywords に入れ、抽出した候補と掲載しなかった理由は candidates と rejected に、検索で返らなかった投稿がある旨と終わらなかった分は uncheckedScope に記録する）、ロゴが確認できなかった店名（logoUnconfirmedStores）を記録する。getEdition で前日の一覧と非表示にした項目を見る。店舗単位のお店リストは作らない。",
+"- 候補の記録：セール用の巡回入口の1ページ目にある候補（割引、半額、%OFF、プライチ、1個買うと1個もらえる、還元、無料、特別価格、特価、値下げ、お得、円引き、増量、ポイント倍、セール、祭り、キャンペーンのいずれかが書かれた企画。割引率や通常価格が書かれていないものも含む）は、掲載条件で落とす前に全件を saveWatchState の records の最新1件の candidates に記録する。各候補には chain（チェーン名）、title（企画名）、target（対象商品。対象商品がない企画は対象店舗または支払方法）、condition（条件）、period（期間。入口に書かれていない場合は空にして期間未確認とする）、entrances（見つけた入口。複数入口にある同じ候補は1件にまとめて全部書く）、url（記事のURL。記事URLがない場合は見つけた入口のURLを書き、空にしない）、judgment（掲載する／掲載しない／未確認／未判定のいずれか1つ）、entranceName（最初に見つかった入口名。引継ぎ表示の入口一覧にある名前をそのまま使う）、detailUrl（候補を特定する詳細URL）、storeName（店舗名）、periodStartIso・periodEndIso（開始日・終了日）、firstRecordedDateIso（最初に記録した日。前回から続く候補はその日を引き継ぐ）、category（sale／event／new_store。商業施設入口のイベント・新店・移転・リニューアル・閉店候補も記録する）、chainJudgment（チェーン判定。「チェーン店である」「チェーン店でない」「分からない」のいずれかで始める）、radiusJudgment（半径判定。「半径内である」「半径外である」「分からない」のいずれかで始める。距離が半径以下なら半径内、住所が市区町村までしか分からない場合は分からない）、hiddenCheck（非表示照合。「非表示に当たる」「当たらない」「分からない」のいずれかで始める。getEdition の hiddenItems と excludedStores を読んで判断し、当たるものは再表示せず掲載しない理由として記録する）、分からない場合は理由の種類（アクセス制限、入口の取得失敗、取得45分上限、情報源に記載がない）と内容（chainJudgmentUnknownReason、radiusJudgmentUnknownReason、hiddenCheckUnknownReason）、evidenceUrl（根拠リンク。ない候補は掲載しない）、calculation（実質割引率の計算に使った金額）、isFirstExtracted（今回初めて抽出した候補なら true）を全候補に書く。繰り返し規則（毎週○曜日、毎月○日等）がある候補は recurrenceRule に規則、periodStartIso と periodEndIso に規則から計算した直近の実施期間を書く（実施中は通常掲載、開始前は予告掲載、開始日が7日より先のものは候補として記録して掲載しない判定とし、理由に開始が7日より先であることを書き、7日以内になった朝に掲載判定する。割引率が詳細でも確認できない候補は未確認として次回最初に確認する）。1つの告知に期間が切り替わる複数の回がある場合は期間ごとに別候補として全部記録し、各回に roundTotal（告知内の回総数）、roundRecordedCount（記録した回数）、periodStartIso と periodEndIso（その回の期間）を書く（実施中と開始日が14日以内の回は掲載判定し、14日より先の回は候補として記録して掲載しない判定とし、理由に開始が14日より先であることを書き、14日以内になった朝に掲載判定する。開始前の回は予告掲載し、割引率や対象商品が未発表の回は未確認として次回最初に確認し、予告掲載した回は開始日当日に通常掲載へ切り替える。入口から告知が消えても記録した候補を根拠リンクで再確認する）。対象店舗が未確認の全国・チェーン全体の企画は、公式キャンペーンページの対象店舗一覧リンク、公式対象店舗一覧、決済・アプリ事業者の公式ページ（関係する場合のみ）、チェーン公式店舗ページ、商業施設の店舗ページの順に確認し、確認できた時点で残りは省略してよい。対象店舗確認済みとするのは、半径内の店舗名と住所が対象一覧にある場合、または公式ページに対象範囲が明記され半径内店舗がその範囲に入り、対象外一覧が存在する場合はその一覧にない場合だけとし、確認に使った情報源名とURLを targetStoreCheck に書く。複数店舗の一部だけが対象の場合は対象店舗だけを記録する。確認できない場合は未確認とし、未確認項目と試した情報源名・URLを記録して次回最初に確認する。一部対象外店舗ありという記載だけで落とさない。掲載は実質割引率が割引率の下限以上、チェーン店のみ、半径内、表示しないお店・非表示照合、根拠リンクの全条件を満たす場合だけとする。同じ店舗・同じ内容・同じ期間の候補は1件に統合し、見つけた入口をすべて entrances に書く。これらの候補も入口ごとの照合と候補内訳に含める。掲載しない場合は reason に理由を書く。未確認は、不足する項目ごとに決めた情報源を調べ終えたうえで項目が決まらない場合だけとし、missingItems と uncheckedItems（不足する項目）、sourceChecks（情報源の種類、調べた情報源のURLまたは公式サイト内で検索した言葉と検索結果の題名、確認した日付、分かったことと分からなかったこと）、triedSources（試した情報源。公式のものを先に試し、見られなかった情報源はその旨も書き、今日の日付 YYYY-MM-DD を含める）を書く。調べた記録と分からなかった項目がない記録では未確認と判定しない。未判定は情報源をまだ調べ終えていない場合だけとし、nextSourceKind（次に調べる情報源の種類）を書く。終了日不明で掲載を続ける候補は recheckFailedDays（再確認できなかった日数。再確認できた日に0へ戻す）を書く。前回の未確認候補・未判定候補・未開見出し・失敗した入口は、今回の記録に判定・片付け・未開一覧・失敗記録・入口の成功記録・廃止または移転の記録のいずれかとして必ず現れるようにする（現れない場合は前回記録の欠落として保存が弾かれる）。未確認一覧 unconfirmedCandidates と未判定一覧 unjudgedCandidates はサーバーが最新 records の候補から作るため、それだけに残さない。重複した候補はサーバーが統合する。企画期間が終わった未確認候補と、最初に記録した日から7日たっても期間が確認できない未確認候補は、今回の candidates に掲載しない（reason に企画期間終了、または7日たっても期間未確認と書く）として記録し、未確認一覧から外す。ただし新店・閉店の日付未定候補には7日の決まりを適用せず、入口から消えたら外す。入口ごとの候補数と抽出した候補数は entranceCandidateCounts（entrance、url、candidateCount＝入口で数えた候補数、extractedCount＝抽出した候補数、note、kind＝入口の種類、checkedAt＝確認日時、openedUrls＝その入口で開いたURL、headlineCount＝一覧ページを開いた時点で抽出した見出し数、openedDetailCount＝詳細を開いた件数、unopenedCount＝未開件数、duplicateCount・outOfScopeCount・endedCount・judgedCount＝重複・対象外・終了・判定済みとして理由を記録した件数、openedListUrl＝開いた一覧ページのURL（入口一覧のURLと違う場合だけ）、previousUnopenedOpenedCount＝前回未開を開いた件数、newHeadlineOpenedCount＝新しい見出しを開いた件数）に記録して照合し、見出し数が開いた件数と未開件数と理由を記録した件数の合計と合い、未開件数が unopenedHeadlines のその入口の件数と合うようにし、複数入口で同じ候補を見つけた場合は入口ごとの抽出数には各入口で1件と数えて候補記録は1件にまとめ、差がある場合は入口をもう1回確認し、照合できない差分は未確認として note と uncheckedScope に記録したうえで一覧を保存する（表示しないお店・非表示・重複の照合は保存前に必ず行う）。検索上限120回に達した場合は未処理分を未確認の範囲として記録して次回最初に確認し、確認の優先順位は前回未確認、終了が近いもの、開始が近い予告、割引率が大きいもの、入口の掲載順の順とする。候補数・掲載数・掲載しなかった数・未確認数・未判定数は candidateCount、listedCandidateCount、rejectedCandidateCount、unconfirmedCandidateCount、unjudgedCandidateCount に記録する（サーバーが candidates の判定から数え直し、saveWatchState の返り値でも返す。前回分と今回分の解消・残り・新規はサーバーが carryoverCounts に記録する）。商業施設入口で候補がある場合は、ショップニュース等の詳細ページURLをその入口の openedUrls に含め、候補の entrances にその入口名を書く（候補0件の商業施設入口は、詳細告知がなかった旨を note に書く）。必須種類（週替わり価格・商業施設・飲食チェーン公式・デリバリー・決済連携・試合）の入口はすべて、入口別記録か理由付きの uncheckedEntrances のどちらかに必ず入れる。試合候補は category を event とし、chain にチーム名、title に対戦カード、eventDate（開催日 YYYY-MM-DD）、startTime（開始時刻）、competition（大会名）、matchup（対戦カード）、venueName（会場名）、venueAddress（住所）、distance（中心地点からの距離）、evidenceUrl（根拠リンク）、spectatingEvidence（一般客が会場で観戦できることの根拠）、entrances（入口名）、checkedAt（確認日時）、judgment（判定）、掲載しない場合は reason、未確認の場合は uncheckedItems を記録する。同じ試合は開催日・開始時刻・大会名・対戦カード・会場で1件に統合し、ダブルヘッダーは分ける。非表示にした試合は再表示せず掲載しない理由として記録する。週1回月曜日に試合入口を開いて1か月以内の試合を候補抽出し、毎朝は掲載中試合の延期・中止・会場変更と7日以内の新規発表だけ確認する。更新を終える前に、候補の全件に判定が付いているかと、saveWatchState の返り値 saved が true かを確認する。",
 "- 実施未確認・公式根拠未確認・破棄：指示文の決まりどおり、圏内店舗があることが確認できていて実施するかだけが分からない候補は掲載し、reason に『実施未確認』、圏内店舗名とその存在を確認した情報源のURL、調べた情報源のURLまたは検索した言葉、確認した日付を記録して missingItems・uncheckedItems に実施店舗を入れない。公式の根拠が確認できなくても価格・期間・割引率が分かる候補は掲載し、reason に『公式根拠未確認』と根拠にした情報源のURL、公式の根拠を調べた情報源のURLまたは検索した言葉、確認した日付を記録する（両方に当たる場合は両方を記録する）。不足項目ごとに決めた情報源を調べ終えたうえで割引率・通常価格・実質の価値、期間・開始日・終了日（終了日だけ不明で開始日が確認でき開催中のものは除く）、対象商品・主な条件・企画の内容、圏内店舗があること自体のいずれかが分からない候補は、未確認として残さず judgment を掲載しない、reason を『破棄』とし、分からなかった項目を missingItems・uncheckedItems に記録して次回へ引き継がない。掲載できる理由と破棄する理由の両方を持つ候補は破棄する。イベントの開催日時が分からない候補は破棄せず未確認として残す。",
-"- 引継ぎと取得の順番：入口の一覧ページを開く時間も取得45分に含める。順番は、失敗した入口の一覧ページ（入口一覧の順）、その日の確認対象である他の入口の一覧ページ、終了日が今日か明日の詳細ページ、未判定候補と終了日不明の再確認の情報源、前回未開と新しい見出しの交互とする。一覧ページの確認を終えた時点で残っている取得時間の配分は、終了日が今日か明日の詳細ページに40%まで、未判定候補と再確認の情報源に20%まで、交互に開く範囲に40%以上とする。20%の時間の中では、終了日不明の再確認を、再確認できない日数が多い候補から先に行い、残りの時間で未判定候補の情報源を調べる。一覧ページの確認で45分を超えた場合は、詳細ページを開かず、一覧ページを開けなかった入口を失敗した入口として理由『取得時間の上限』と記録し、見出しが分かっている範囲は未開として記録して判定と保存へ進む。その日確認する入口は、entrances の checkWeekdays に今日の曜日が含まれる入口、checkRule が今日に当たる入口、checkWeekdays も checkRule もない毎日の入口とする。同じホストでアクセス制限を受けた後は、そのホストの失敗した入口も開かず、理由『アクセス制限で未取得』として記録する。掲載中の候補の再確認は、候補記録の根拠URLを開き直し、期間と実施中であることを確認する。根拠URLが開けない場合は、記録された期間が今日を含む場合だけ掲載を続け、再確認できなかったことを記録する。終了日不明の再確認が、未判定候補の情報源を調べる時間の中で届かなかった日も、再確認できない日数に数える。廃止した入口は、毎月1日の更新で公式トップページと公式サイト内検索を確認し、入口名が見つかった場合に巡回対象へ戻す。進捗記録の間隔と停止判定の30分は、正常に完了した更新で30分以上の記録の空白が出た場合、または生きている更新と再実行が重なった場合に見直す。取得の45分上限と時間配分は、未開見出しが2日連続で増えた場合に見直す。再実行2回までは、再実行も止まってその日の版が保存されなかった場合に見直す。見直しは、見張りの報告または更新ログで条件に当たったことを知ったMuseが、次の06:00更新の前に行い、変えた内容をユーザーへ報告する。見張りの時刻が変わった場合は、07:35と09:05の境目を2つの時刻の中間に変える。",
+"- 引継ぎと取得の順番：入口の一覧ページを開く時間も取得45分に含める。順番は、失敗した入口の一覧ページ（入口一覧の順）、その日の確認対象である他の入口の一覧ページ、終了日が今日か明日の詳細ページ、未判定候補と終了日不明の再確認の情報源、前回未開と新しい見出しの交互とする。交互に開く範囲では記録の openingRatio（2対1なら前回未開2件、新しい見出し1件の順。終了日または開催日が今日か明日と分かる新しい見出しは先に開く）で開き、入口ごとに前回未開を開いた件数と新しい見出しを開いた件数を進捗記録に残す。一覧ページの確認を終えた時点で残っている取得時間の配分は、記録の allocationShare に従い、通常は終了日が今日か明日の詳細ページに40%まで、未判定候補と再確認の情報源に20%まで、交互に開く範囲に40%以上とし、60%側は20%まで・20%まで・60%以上とする。各範囲で余った時間は交互に開く範囲へ回す。割合と配分の切り替えは、未開見出しの合計を比較元（最新の版の日付より前の日付で保存された版のうち最も新しいもの）の版の合計と比べ、翌日の更新から適用する（減る日が2日続いたら1対1と通常へ戻し、増える日が2日続いたら2対1へ戻し、2対1でも2日続けて増えたら60%側にする）。20%の時間の中では、終了日不明の再確認を、再確認できない日数が多い候補から先に行い、残りの時間で未判定候補の情報源を調べる。一覧ページの確認で45分を超えた場合は、詳細ページを開かず、一覧ページを開けなかった入口を失敗した入口として理由『取得時間の上限』と記録し、見出しが分かっている範囲は未開として記録して判定と保存へ進む。その日確認する入口は、entrances の checkWeekdays に今日の曜日が含まれる入口、checkRule が今日に当たる入口、checkWeekdays も checkRule もない毎日の入口とする。同じホストでアクセス制限を受けた後は、そのホストの失敗した入口も開かず、理由『アクセス制限で未取得』として記録する。掲載中の候補の再確認は、候補記録の根拠URLを開き直し、期間と実施中であることを確認する。根拠URLが開けない場合は、記録された期間が今日を含む場合だけ掲載を続け、再確認できなかったことを記録する。終了日不明の再確認が、未判定候補の情報源を調べる時間の中で届かなかった日も、再確認できない日数に数える。廃止した入口は、毎月1日の更新で公式トップページと公式サイト内検索を確認し、入口名が見つかった場合に巡回対象へ戻す。進捗記録の間隔と停止判定の30分は、正常に完了した更新で30分以上の記録の空白が出た場合、または生きている更新と再実行が重なった場合に見直す。見直し条件は、同じ未開見出しが3日連続で残った場合と、同じ項目名（保存側が返す欠けた項目の名前）の記録の欠けが2日続いた場合とし、MuseがgetRefreshLogの記録（oldestUnopenedDays と missingItemNames）で条件に当たったことを知り、次の06:00更新の前に開き方と記録の方法を見直す。同じ条件での見直しは、変えた内容が反映されるまで繰り返さない。再実行2回までは、再実行も止まってその日の版が保存されなかった場合に見直す。見直しは、見張りの報告または更新ログで条件に当たったことを知ったMuseが、次の06:00更新の前に行い、変えた内容をユーザーへ報告する。見張りの時刻が変わった場合は、07:35と09:05の境目を2つの時刻の中間に変える。",
 ...(excludedStores.length > 0
 ? [
 `- 次のお店は利用者が「このお店を表示しない」に切り替えたため、その店舗だけを調べず、載せない：${excludedStores.map((name) => `「${name}」`).join("、")}。単位はその店舗だけであり、同じチェーンの別の店舗は対象外なので、圏内の別の実施店舗で条件を満たす場合はその店舗名で載せてよい。告知にチェーン名だけが書かれている場合も、圏内の実施店舗がこの店舗でないことを確認できれば載せてよい（実施店舗名まで書く）。`,
@@ -1008,9 +1053,9 @@ centerText
 "- まだ始まっていないセールはセールカテゴリに isPreview=true として入れる。実質割引率が割引率の下限以上という基準は予告にも適用する。繰り返し規則のセールは開始日が7日以内のものだけ予告掲載し、期間が切り替わる複数の回のセールは開始日が14日以内の回だけ予告掲載する（それより先のものは候補として記録し、掲載しない）。予告掲載した回は開始日当日に isPreview=false の通常掲載へ切り替える。",
 "- 基準を満たすセールが0件の日は、セール0件のまま保存する（無理に埋めない）。",
 "- 各項目に根拠リンク（公式ページ・公式X投稿等のURL）を1つ付ける。リンクのない項目は載せない。割引率・価格・日程は確認できたものだけ書く。公式X由来は公式アカウントの投稿か、公式ページや報道で裏が取れるものだけ載せる。",
-"- 各項目の画像（imageUrl）は、その店・チェーンの公式ロゴにする。新しい店・チェーンが掲載に入る場合は、保存する前に必ず「店名 ロゴ」で検索して公式ロゴを探し、imageUrl に記録するとともに、saveWatchState の storeLogos に店名・ロゴURL・確認日を記録する。storeLogos に記録がある店はそのロゴを使う。公式サイトのロゴを優先し、同じチェーンは同じロゴでよい。同じ運営会社でも店名が違う場合は、それぞれの店名のロゴを分けて探して記録し、別の店名のロゴで代用しない（例：松屋と松のや）。セールの告知画像、商品・料理・看板・外観・メニューの写真、別の店のロゴ、生成画像、期限切れになる署名付きURLは使わない。ロゴを探しても確認できない場合だけ imageUrl を省略して頭文字表示とし、店名・探した日・探した方法を saveWatchState の logoUnconfirmed に未確認として記録する（探さずに省略しない）。logoUnconfirmed にある店が次回も掲載に入る場合は、もう一度ロゴを探し、見つかれば imageUrl と storeLogos に記録して logoUnconfirmed から外す。保存する前に、掲載する全項目について画像（imageUrl）が空の店を洗い出し、storeLogos にも logoUnconfirmed にも記録がない店が残らないようにする。保存後は replaceEdition の返り値 logoMissingStores（画像が空で保存された店名）を確認する。storeLogos に記録があっても logoMissingStores にある店は、記録済みロゴURLの取得に失敗して画像が空で保存された店として扱い、同じURLを再記録して完了にしない。別の公式ロゴURLを探して storeLogos と imageUrl を更新し、unifyLogos か再保存で画像が付いたこと（logoMissingStores にその店名がないこと）を確認する。別のURLが確認できない場合は、その店名・探した日・探した方法・取得失敗したURLを saveWatchState の logoUnconfirmed に記録する（サーバーも取得失敗として logoUnconfirmed へ自動で記録するが、探した方法は自分で書く）。この再保存でも records の最新記録はそのまま残す。storeLogos に記録がある店は、imageUrl を省略してもサーバーがそのロゴを使う。画像はサーバーが取得し、余白を切り取って保存する。",
+"- 各項目の画像（imageUrl）は、その店・チェーンの公式ロゴにする。新しい店・チェーンが掲載に入る場合は、保存する前に必ず「店名 ロゴ」で検索して公式ロゴを探し、imageUrl に記録するとともに、saveWatchState の storeLogos に店名・ロゴURL・確認日を記録する。storeLogos に記録がある店はそのロゴを使う。公式サイトのロゴを優先し、同じチェーンは同じロゴでよい。同じ運営会社でも店名が違う場合は、それぞれの店名のロゴを分けて探して記録し、別の店名のロゴで代用しない（例：松屋と松のや）。セールの告知画像、商品・料理・看板・外観・メニューの写真、別の店のロゴ、生成画像、期限切れになる署名付きURLは使わない。セール情報はチェーン店のためロゴアイコンが必ずある。セールの店・チェーンは、公式サイトのヘッダー・フッター・ファビコン（ブランドマークが見える場合だけ使う）、商業施設の店舗ページのロゴ、公式SNSのプロフィール画像、公式プレスリリースのロゴ、運営会社の公式ページのブランド一覧の順に、アイコンが見つかるまで探す。ブランド名またはブランドマークが見える画像だけをロゴとし、商業施設や運営会社だけのロゴは使わない。探索は取得45分上限の中で詳細ページの取得の範囲が終わった後の残り時間に行い、アクセス制限を受けたホストでは行わない。取得45分上限またはアクセス制限で探し終えられない場合は、探した情報源と探せなかった理由を不完全である理由と logoUnconfirmed に記録し、次回更新の最初に探し直す。ロゴは入手先のページが変わった場合と記録してから6か月たった場合に再確認し、見つけたロゴは入手先のURLと一緒にチェーン名（候補記録の chain の表記）で記録して次回も再利用する。アイコンなしでセールを保存しない。保存時の照合で、セールの imageUrl が空で記録済みロゴもない場合と、ロゴURLを取得できない場合は保存が弾かれ、店名が示される。弾かれた場合は、探した情報源（種類・URL・検索した言葉・探した日）を saveWatchState の logoUnconfirmed に記録し、探し続けて見つけたロゴを imageUrl と storeLogos に記録してから保存し直す。その項目を外して済ませない。イベント・新店でロゴを探しても確認できない場合だけ imageUrl を省略して頭文字表示とし、店名・探した日・探した方法を saveWatchState の logoUnconfirmed に未確認として記録する（探さずに省略しない）。logoUnconfirmed にある店が次回も掲載に入る場合は、もう一度ロゴを探し、見つかれば imageUrl と storeLogos に記録して logoUnconfirmed から外す。保存する前に、掲載する全項目について画像（imageUrl）が空の店を洗い出し、storeLogos にも logoUnconfirmed にも記録がない店が残らないようにする。保存後は replaceEdition の返り値 logoMissingStores（画像が空で保存されたイベント・新店の店名）を確認する。セールは画像が空のまま保存されず、保存自体が弾かれる。storeLogos に記録があっても logoMissingStores にある店は、記録済みロゴURLの取得に失敗して画像が空で保存された店として扱い、同じURLを再記録して完了にしない。別の公式ロゴURLを探して storeLogos と imageUrl を更新し、unifyLogos か再保存で画像が付いたこと（logoMissingStores にその店名がないこと）を確認する。別のURLが確認できない場合は、その店名・探した日・探した方法・取得失敗したURLを saveWatchState の logoUnconfirmed に記録する（サーバーも取得失敗として logoUnconfirmed へ自動で記録するが、探した方法は自分で書く）。この再保存でも records の最新記録はそのまま残す。storeLogos に記録がある店は、imageUrl を省略してもサーバーがそのロゴを使う。画像はサーバーが取得し、余白を切り取って保存する。",
 `- replaceEdition に dateLabel（例：「12/13（日）」）、dateIso（今日の日付 YYYY-MM-DD）、place は「${place}」、radiusKm は ${radiusKm}、notes（注記。開いた巡回入口と確認日時、候補の抽出数・掲載数・掲載しなかった数・未確認数、入口ごとの候補数と抽出数の照合結果、使った検索ワードと返却・確認件数、確認した情報源と情報源ごとの新しい告知の件数、未確認の入口・範囲と未確認の検索ワード、候補になったが掲載しなかった項目と理由の要約、前日から消えた項目の理由、地域リストの作成・作り直しの進み具合、ロゴが確認できず頭文字表示になった店名を入れる。巡回リストの月1回見直しの結果と、外した入口と理由は saveWatchState の records の notes にも記録する）、items を渡す。`,
-"- items の各項目は category（sale=セール / event=イベント / new_store=新店）、isPreview（予告なら true）、isStoreLimited（当該店舗限定のセールなら true。判定は次の項目のとおり。true の項目はカードに「セール内容や商品【店舗名】」の形で表示され、false の項目には店舗名が付かない。title 自体に店舗名や【店舗名】を書かない）、store（店名。圏内店舗名まで。全国キャンペーンは圏内の実施店舗名を付ける）、title（内容の要点。店名はカードに表示されないため、title だけでセール内容・対象商品が分かるように書く。対象商品がある企画は商品名を入れ、対象商品がない企画は支払方法・対象店舗など内容を入れる。割引率・価格だけ、クーポン名だけ（例：「Xクーポン」だけ）にしない。割引率・価格は「50%off」「半額」「649円」のように数字・言葉のまま含める。画面ではその部分がカード右側に大きく表示され、残りが内容として表示されるため、保存前に割引率・価格を取り除いても内容が残るか全項目確認する。あわせて、セールの全項目について、カード右側に大きく表示される割引情報や価格（割引率・半額・円off・価格・ポイント倍・プライチなど）が title・期間・備考のいずれかに入っているか保存前に確認する。入っていない項目は、根拠から割引情報や価格を補ってから保存する。補えない項目は掲載せず、未確認候補として記録する。割引情報や価格が入っていないセール項目は保存時に検出されて保存できないため、その場合は補うか外して記録し、保存し直す。割引率や還元率（実質50%offなど）は detail の期間・備考に書かず、必ず title に入れる。detail に書かれた割引率や還元率も保存時に検出されて保存できないため、その場合は detail から外して title に移し、保存し直す。detail の備考は意味のある文にし、「等」「上限」「対象品」だけの断片や、価格・割引を右側へ移すと断片だけ残る書き方（コート等5990円→3990円など）をしない。意味のない備考の断片も保存時に検出されて保存できないため、その場合は備考を書き直すか外して、保存し直す。価格の変化は detail に「869円→649円」の形で書く）、detail（先頭に期間・日付を書き、日付はすべて月/日の形（例：12/18〜12/31。年が違う日付は2027/1/11のように年を付ける）、割引表示は「off」に統一（例：40%off、実質50%off、150円off）し、「・」で区切って説明を続ける1行。住所は書くが、中心地点からの距離（約○km）は表示しないため detail に書かない（半径内かどうかの判定は従来どおり行う）。期間は太字で表示される。「本日終了」に当たる場合はその言葉を detail の最後に「・」区切りの独立した部分として含めると、ロゴの下に「本日終了」だけの小さい赤系の丸バッジが付く（期間や備考の文字はバッジの中に入らない）。「明日終了」に当たる場合もその言葉を同じ形で detail の最後に含めるが、バッジは付かず画面にも表示されない。本文に同じ言葉を重ねて書かない）、url（根拠リンク1つ）、imageUrl（お店のロゴ画像URL。確認できなければ省略）。",
+"- items の各項目は category（sale=セール / event=イベント / new_store=新店）、isPreview（予告なら true）、isStoreLimited（当該店舗限定のセールなら true。判定は次の項目のとおり。true の項目はカードに「セール内容や商品【店舗名】」の形で表示され、false の項目には店舗名が付かない。title 自体に店舗名や【店舗名】を書かない）、store（店名。圏内店舗名まで。全国キャンペーンは圏内の実施店舗名を付ける）、title（内容の要点。店名はカードに表示されないため、title だけでセール内容・対象商品が分かるように書く。対象商品がある企画は商品名を入れ、対象商品がない企画は支払方法・対象店舗など内容を入れる。割引率・価格だけ、クーポン名だけ（例：「Xクーポン」だけ）にしない。割引率・価格は「50%off」「半額」「649円」のように数字・言葉のまま含める。画面ではその部分がカード右側に大きく表示され、残りが内容として表示されるため、保存前に割引率・価格を取り除いても内容が残るか全項目確認する。あわせて、セールの全項目について、カード右側に大きく表示される割引情報や価格（割引率・半額・円off・価格・ポイント倍・プライチなど）が title・期間・備考のいずれかに入っているか保存前に確認する。入っていない項目は、根拠から割引情報や価格を補ってから保存する。補えない項目は掲載せず、未確認候補として記録する。割引情報や価格が入っていないセール項目は保存時に検出されて保存できないため、その場合は補うか外して記録し、保存し直す。割引率や還元率（実質50%offなど）は detail の期間・備考に書かず、必ず title に入れる。detail に書かれた割引率や還元率も保存時に検出されて保存できないため、その場合は detail から外して title に移し、保存し直す。detail の備考は意味のある文にし、「等」「上限」「対象品」だけの断片や、価格・割引を右側へ移すと断片だけ残る書き方（コート等5990円→3990円など）をしない。意味のない備考の断片も保存時に検出されて保存できないため、その場合は備考を書き直すか外して、保存し直す。価格の変化は detail に「869円→649円」の形で書く）、detail（先頭に期間・日付を書き、日付はすべて月/日の形（例：12/18〜12/31。年が違う日付は2027/1/11のように年を付ける）、割引表示は「off」に統一（例：40%off、実質50%off、150円off）し、「・」で区切って説明を続ける1行。住所は書くが、中心地点からの距離（約○km）は表示しないため detail に書かない（半径内かどうかの判定は従来どおり行う）。期間は太字で表示される。「本日終了」に当たる場合はその言葉を detail の最後に「・」区切りの独立した部分として含めると、ロゴの下に「本日終了」だけの小さい赤系の丸バッジが付く（期間や備考の文字はバッジの中に入らない）。「明日終了」に当たる場合もその言葉を同じ形で detail の最後に含めるが、バッジは付かず画面にも表示されない。本文に同じ言葉を重ねて書かない）、url（根拠リンク1つ）、imageUrl（お店のロゴ画像URL。セールはチェーン店のため見つかるまで探して必ず入れる。記録済みロゴがある店は省略してもよい。イベント・新店で確認できなければ省略）。",
 "- 当該店舗限定（isStoreLimited=true）とは、そのセール・クーポンが圏内のその1店舗だけで実施され、同じチェーンの他の店舗では使えない場合をいう。根拠リンクや公式告知で、対象がその店舗だけであること（例：「○○店限定」「○○店のみ実施」、対象店舗一覧にその店だけが載っている、その店舗だけのチラシ・お知らせ）が確認できた場合だけ true にする。全国・チェーン全体のキャンペーン、対象店舗が複数ある企画、「一部店舗を除く」「対象商品を取り扱う店舗」など実施店舗がその店に限らないもの、アプリクーポンや決済クーポンでチェーンの対象店舗で使えるものは false にする。対象範囲が確認できないものも false にし、推測で true にしない。イベントと新店は false のままにする。",
 "- 「新着」バッジはサーバーが前日の一覧と比較して自動で付ける。",
 "- 並びはセール→イベント→新店の順。各カテゴリ内は、セールは終了が近い順、イベントは開催日が近い順、新店はオープン日が近い順に並べ、日付が分からないものは後ろに置く。",
@@ -1247,6 +1292,12 @@ chainJudgment: z.string().trim().max(500).default(""),
 radiusJudgment: z.string().trim().max(500).default(""),
 /** Hidden-item / excluded-store match result; a match is never re-listed. */
 hiddenCheck: z.string().trim().max(500).default(""),
+/** When chainJudgment is 分からない: the reason kind （アクセス制限 / 入口の取得失敗 / 取得45分上限 / 情報源に記載がない） and its content, "種類：内容". Empty otherwise. */
+chainJudgmentUnknownReason: z.string().trim().max(1000).default(""),
+/** When radiusJudgment is 分からない: reason kind and content, as above. */
+radiusJudgmentUnknownReason: z.string().trim().max(1000).default(""),
+/** When hiddenCheck is 分からない: reason kind and content, as above. */
+hiddenCheckUnknownReason: z.string().trim().max(1000).default(""),
 /** Evidence link; a candidate without one is never listed. */
 evidenceUrl: z.string().trim().max(2000).default(""),
 /** Amounts used in the effective-discount calculation (regular price, discounted price, fees, points, caps). */
@@ -1289,14 +1340,38 @@ nextSourceKind: z.string().trim().max(200).default(""),
 recheckFailedDays: z.number().int().min(0).max(1000).default(0),
 });
 
-/** One headline whose detail page was not opened, carried to the next run. */
+/**
+* One headline whose detail page was not opened, carried to the
+* next run. Identity (2026-12-28): entrance name + normalized
+* detail URL (tracking parameters utm_* / session / sid / token /
+* v / _ removed, http unified to https, www. and the trailing
+* slash removed, remaining parameters sorted by name) + headline
+* date (ISO); with no detail URL, entrance name + headline text +
+* headline date (position is not part of the identity). Headlines
+* sharing one identity merge into one entry whose count records
+* how many there are. A headline whose detail URL is unknown
+* stays unopened and is never counted as an entrance failure; the
+* detail URL is re-fetched once when that entrance's list page is
+* opened, never on a host that rate-limited the run.
+*/
 const unopenedHeadlineSchema = z.object({
 entranceName: z.string().trim().min(1).max(500),
 headline: z.string().trim().min(1).max(500),
 detailUrl: z.string().trim().max(2000).default(""),
 /** Position in the entrance list (1-based; 0 when unknown). */
 position: z.number().int().min(0).max(100000).default(0),
+/** Headline date in ISO form (YYYY-MM-DD); empty when the list shows none. Legacy M/D values are normalized on load/save against the record date. */
 headlineDate: z.string().trim().max(50).default(""),
+/** URL of the list page this headline was seen on. */
+listUrl: z.string().trim().max(2000).default(""),
+/** Why the detail URL is unknown; empty when detailUrl is recorded. */
+detailUrlUnknownReason: z.string().trim().max(1000).default(""),
+/** Date this headline was first recorded as unopened (YYYY-MM-DD). */
+firstRecordedDateIso: z.string().trim().max(20).default(""),
+/** Date this headline was last confirmed on the list (YYYY-MM-DD). */
+lastConfirmedDateIso: z.string().trim().max(20).default(""),
+/** How many headlines share this identity. */
+count: z.number().int().min(1).max(100000).default(1),
 });
 
 /** One headline disposed of without opening its detail page, with the reason. */
@@ -1332,43 +1407,66 @@ mismatchType: z.enum([
 "未確認候補の記録不足",
 "未判定候補の記録不足",
 "前回記録の欠落",
+"候補内訳の件数の不一致",
+"記録項目の不足",
 ]),
 entranceName: z.string().default(""),
 candidateLabel: z.string().default(""),
 detail: z.string().default(""),
 });
 
-/** Previous-vs-current carryover counts, computed by the server on save. */
+/**
+* Previous-vs-current carryover counts, computed by the server on
+* save against the comparison record (the newest record saved
+* with a date before the latest edition's date). For unopened
+* headlines, resolved means the detail page was opened or the
+* headline was counted without opening for an ended / duplicate /
+* out-of-scope / judged reason; a headline that left the list
+* page is disappeared, never resolved, and previous count =
+* resolved + remaining + disappeared. When an entrance's headline
+* count fell below half of the previous count, extraction may
+* have failed, so its disappeared headlines count as remaining
+* instead. disappeared is counted for unopened headlines only and
+* is 0 for the other kinds.
+*/
+const carryoverKindCountsSchema = z.object({
+resolved: z.number().int().min(0).default(0),
+remaining: z.number().int().min(0).default(0),
+new: z.number().int().min(0).default(0),
+disappeared: z.number().int().min(0).default(0),
+});
 const carryoverCountsSchema = z.object({
-unconfirmed: z
-.object({
-resolved: z.number().int().min(0).default(0),
-remaining: z.number().int().min(0).default(0),
-new: z.number().int().min(0).default(0),
-})
-.default({ resolved: 0, remaining: 0, new: 0 }),
-unjudged: z
-.object({
-resolved: z.number().int().min(0).default(0),
-remaining: z.number().int().min(0).default(0),
-new: z.number().int().min(0).default(0),
-})
-.default({ resolved: 0, remaining: 0, new: 0 }),
-failedEntrances: z
-.object({
-resolved: z.number().int().min(0).default(0),
-remaining: z.number().int().min(0).default(0),
-new: z.number().int().min(0).default(0),
-})
-.default({ resolved: 0, remaining: 0, new: 0 }),
-unopened: z
-.object({
+unconfirmed: carryoverKindCountsSchema.default({
+resolved: 0,
+remaining: 0,
+new: 0,
+disappeared: 0,
+}),
+unjudged: carryoverKindCountsSchema.default({
+resolved: 0,
+remaining: 0,
+new: 0,
+disappeared: 0,
+}),
+failedEntrances: carryoverKindCountsSchema.default({
+resolved: 0,
+remaining: 0,
+new: 0,
+disappeared: 0,
+}),
+unopened: carryoverKindCountsSchema
+.extend({
 opened: z.number().int().min(0).default(0),
 cleaned: z.number().int().min(0).default(0),
-remaining: z.number().int().min(0).default(0),
-new: z.number().int().min(0).default(0),
 })
-.default({ opened: 0, cleaned: 0, remaining: 0, new: 0 }),
+.default({
+resolved: 0,
+remaining: 0,
+new: 0,
+disappeared: 0,
+opened: 0,
+cleaned: 0,
+}),
 });
 
 /** One morning-refresh run record, including every extracted candidate and its judgment. */
@@ -1414,6 +1512,12 @@ duplicateCount: z.number().int().min(0).max(100000).default(0),
 outOfScopeCount: z.number().int().min(0).max(100000).default(0),
 endedCount: z.number().int().min(0).max(100000).default(0),
 judgedCount: z.number().int().min(0).max(100000).default(0),
+/** List-page URL actually opened, recorded only when it differs from the entrance list URL (url). */
+openedListUrl: z.string().trim().max(2000).default(""),
+/** Previous unopened headlines opened at this entrance this run; -1 when not recorded. */
+previousUnopenedOpenedCount: z.number().int().min(-1).max(100000).default(-1),
+/** New headlines opened at this entrance this run; -1 when not recorded. */
+newHeadlineOpenedCount: z.number().int().min(-1).max(100000).default(-1),
 }),
 )
 .max(300)
@@ -1434,11 +1538,24 @@ failedEntrances: z.array(failedEntranceSchema).max(300).default([]),
 entranceOutcomes: z.array(entranceOutcomeSchema).max(300).default([]),
 /** Previous-vs-current counts for unconfirmed / unjudged / failed / unopened. */
 carryoverCounts: carryoverCountsSchema.default({
-unconfirmed: { resolved: 0, remaining: 0, new: 0 },
-unjudged: { resolved: 0, remaining: 0, new: 0 },
-failedEntrances: { resolved: 0, remaining: 0, new: 0 },
-unopened: { opened: 0, cleaned: 0, remaining: 0, new: 0 },
+unconfirmed: { resolved: 0, remaining: 0, new: 0, disappeared: 0 },
+unjudged: { resolved: 0, remaining: 0, new: 0, disappeared: 0 },
+failedEntrances: { resolved: 0, remaining: 0, new: 0, disappeared: 0 },
+unopened: {
+resolved: 0,
+remaining: 0,
+new: 0,
+disappeared: 0,
+opened: 0,
+cleaned: 0,
+},
 }),
+/** Opening ratio used this run for previous-unopened vs new headlines: "2対1" or "1対1"; empty on records saved before the ratio was recorded (the first such run opens 2対1 with the normal allocation). */
+openingRatio: z.enum(["2対1", "1対1", ""]).default(""),
+/** Fetch-time allocation used this run: "通常" (40%まで / 20%まで / 40%以上） or "60%側" (20%まで / 20%まで / 60%以上）; empty on older records. */
+allocationShare: z.enum(["通常", "60%側", ""]).default(""),
+/** Names of record items missing in this record, computed by the server on save (e.g. chainJudgment, headlineCount); getRefreshLog returns these for the last two saved records so a repeated gap is visible. */
+missingItemNames: z.array(z.string().trim().min(1).max(200)).max(200).default([]),
 /** False when this record was saved incomplete after the same mismatch was rejected twice; incompleteReasons then holds the rejected content. */
 complete: z.boolean().default(true),
 incompleteReasons: z.array(z.string().trim().max(2000)).max(200).default([]),
@@ -1578,6 +1695,38 @@ lastWeeklyDateIso: z.string().trim().max(20).default(""),
 lastMonthlyDateIso: z.string().trim().max(20).default(""),
 /** Version of the built-in required-entrance seed already merged into patrolList; once seeded, entrances removed by the monthly review or a regional rebuild are not resurrected. */
 patrolSeedVersion: z.number().int().min(0).max(1000).default(0),
+/** Opening ratio for the next run （前回未開：新しい見出し）; empty until first recorded, when the run opens 2対1. Switched from the next day's run by comparing the saved unopened total with the comparison edition's total. */
+openingRatio: z.enum(["2対1", "1対1", ""]).default(""),
+/** Fetch-time allocation for the next run: 通常 or 60%側； empty until first recorded. */
+allocationShare: z.enum(["通常", "60%側", ""]).default(""),
+/** Ratio/allocation switch history: date, values before and after, and the unopened total at the switch. */
+openingRatioHistory: z
+.array(
+z.object({
+dateIso: z.string().trim().max(20).default(""),
+before: z.string().trim().max(50).default(""),
+after: z.string().trim().max(50).default(""),
+allocationBefore: z.string().trim().max(50).default(""),
+allocationAfter: z.string().trim().max(50).default(""),
+unopenedTotal: z.number().int().min(0).max(100000).default(0),
+}),
+)
+.max(200)
+.default([]),
+/** True once the one-time migration of the unopened headlines and failed entrances recorded at the 2026-12-28 record-format change into the new record has run. */
+migrationDone: z.boolean().default(false),
+/** Migration remainder: headlines whose detail URL could not be re-fetched from the list page (entrance, headline, count, reason). The next run opens that entrance and reconciles; a headline that no longer appears is counted disappeared and its entry here is removed. While this is non-empty the refresh assignment carries the migration sentence. */
+migrationIncomplete: z
+.array(
+z.object({
+entranceName: z.string().trim().min(1).max(500),
+headline: z.string().trim().min(1).max(500),
+count: z.number().int().min(1).max(100000).default(1),
+reason: z.string().trim().max(1000).default(""),
+}),
+)
+.max(500)
+.default([]),
 records: z.array(recordSchema).max(120).default([]),
 });
 
@@ -1663,6 +1812,18 @@ category: next.category,
 chainJudgment: pick(base.chainJudgment, next.chainJudgment),
 radiusJudgment: pick(base.radiusJudgment, next.radiusJudgment),
 hiddenCheck: pick(base.hiddenCheck, next.hiddenCheck),
+chainJudgmentUnknownReason: pick(
+base.chainJudgmentUnknownReason,
+next.chainJudgmentUnknownReason,
+),
+radiusJudgmentUnknownReason: pick(
+base.radiusJudgmentUnknownReason,
+next.radiusJudgmentUnknownReason,
+),
+hiddenCheckUnknownReason: pick(
+base.hiddenCheckUnknownReason,
+next.hiddenCheckUnknownReason,
+),
 evidenceUrl: pick(base.evidenceUrl, next.evidenceUrl),
 calculation: pick(base.calculation, next.calculation),
 isFirstExtracted: base.isFirstExtracted || next.isFirstExtracted,
@@ -1757,6 +1918,93 @@ return result;
 * and must not linger as a stale duplicate. When no record carries
 * candidates (a stopped run), the unconfirmed list is only deduped.
 */
+type UnopenedHeadline = z.infer<typeof unopenedHeadlineSchema>;
+
+/**
+* Normalized detail URL for headline identity: http unified to
+* https, www. removed from the host, trailing slash removed,
+* tracking parameters (utm_* and session / sid / token / v / _)
+* dropped, remaining parameters sorted by name.
+*/
+function normalizeDetailUrl(raw: string): string {
+const value = raw.trim();
+if (!value) return "";
+try {
+const url = new URL(value);
+url.protocol = "https:";
+url.hostname = url.hostname.replace(/^www\./, "");
+url.pathname = url.pathname.replace(/\/+$/, "") || "/";
+const rawParams: Array<[string, string]> = [];
+url.searchParams.forEach((paramValue, name) => {
+rawParams.push([name, paramValue]);
+});
+const params = rawParams
+.filter(
+([name]) =>
+!name.startsWith("utm_") &&
+!["session", "sid", "token", "v", "_"].includes(name),
+)
+.sort(([a], [b]) => a.localeCompare(b));
+url.search = "";
+for (const [name, paramValue] of params) {
+url.searchParams.append(name, paramValue);
+}
+url.hash = "";
+return url.toString().replace(/\/$/, "");
+} catch {
+return value;
+}
+}
+
+/** Headline date as ISO: an ISO date stays, M/D takes the year that puts it within six months of the record date, anything else stays as written. */
+function normalizeHeadlineDate(value: string, recordDateIso: string): string {
+const trimmed = value.trim();
+if (!trimmed) return "";
+if (/^\d{4}-\d{2}-\d{2}$/.test(trimmed)) return trimmed;
+const match = trimmed.match(/^(\d{1,2})\/(\d{1,2})$/);
+const record = recordDateIso.match(/^(\d{4})-(\d{2})-(\d{2})$/);
+if (!match || !record) return trimmed;
+const month = Number(match[1]);
+const day = Number(match[2]);
+const recordYear = Number(record[1]);
+const recordTime = Date.UTC(recordYear, Number(record[2]) - 1, Number(record[3]));
+let best = "";
+let bestDiff = Number.POSITIVE_INFINITY;
+for (const year of [recordYear - 1, recordYear, recordYear + 1]) {
+const time = Date.UTC(year, month - 1, day);
+const diff = Math.abs(time - recordTime);
+if (diff < bestDiff) {
+bestDiff = diff;
+best = `${year}-${String(month).padStart(2, "0")}-${String(day).padStart(2, "0")}`;
+}
+}
+return best;
+}
+
+/**
+* Unopened-headline identity: entrance + normalized detail URL +
+* headline date (ISO), or entrance + headline text + headline
+* date when the detail URL is unknown. Position never counts.
+*/
+function headlineIdentityKey(headline: {
+entranceName: string;
+headline: string;
+detailUrl: string;
+headlineDate: string;
+}): string {
+const detailUrl = normalizeDetailUrl(headline.detailUrl);
+return detailUrl
+? ["url", headline.entranceName, detailUrl, headline.headlineDate].join("\u0000")
+: ["name", headline.entranceName, headline.headline, headline.headlineDate].join(
+"\u0000",
+);
+}
+
+/** Total unopened headlines, counting merged duplicates. */
+function unopenedTotal(headlines: UnopenedHeadline[]): number {
+return headlines.reduce((sum, headline) => sum + headline.count, 0);
+}
+
 function normalizeWatchState(state: WatchState): WatchState {
 // Entrance name -> entrance URL, for filling a candidate whose
 // article URL was left empty: the entrance it was found at is the
@@ -1769,6 +2017,51 @@ for (const entry of [
 if (entry.url) patrolEntranceUrls.set(entry.name, entry.url);
 }
 for (const record of state.records) {
+// Unopened headlines: ISO headline dates, list URL and
+// first-recorded date filled from the patrol list and the
+// record date when missing, and headlines sharing one identity
+// merged with their count recorded.
+const normalizeHeadlines = <T extends UnopenedHeadline>(headlines: T[]): T[] => {
+const byKey = new Map<string, T>();
+for (const headline of headlines) {
+const normalized = {
+...headline,
+headlineDate: normalizeHeadlineDate(headline.headlineDate, record.dateIso),
+listUrl:
+headline.listUrl ||
+patrolEntranceUrls.get(headline.entranceName) ||
+"",
+firstRecordedDateIso:
+headline.firstRecordedDateIso || record.dateIso,
+};
+const key = headlineIdentityKey(normalized);
+const existing = byKey.get(key);
+if (existing) {
+existing.count += normalized.count;
+if (!existing.detailUrl && normalized.detailUrl) {
+existing.detailUrl = normalized.detailUrl;
+existing.detailUrlUnknownReason = "";
+}
+if (
+normalized.lastConfirmedDateIso > existing.lastConfirmedDateIso
+) {
+existing.lastConfirmedDateIso = normalized.lastConfirmedDateIso;
+}
+if (
+normalized.firstRecordedDateIso &&
+(!existing.firstRecordedDateIso ||
+normalized.firstRecordedDateIso < existing.firstRecordedDateIso)
+) {
+existing.firstRecordedDateIso = normalized.firstRecordedDateIso;
+}
+} else {
+byKey.set(key, normalized);
+}
+}
+return [...byKey.values()];
+};
+record.unopenedHeadlines = normalizeHeadlines(record.unopenedHeadlines);
+record.cleanedHeadlines = normalizeHeadlines(record.cleanedHeadlines);
 if (record.candidates.length === 0) continue;
 const entranceUrls = new Map(patrolEntranceUrls);
 for (const count of record.entranceCandidateCounts) {
@@ -2734,16 +3027,6 @@ if (aUrl && bUrl && aUrl === bUrl) return true;
 return sameCandidateLoose(a, b);
 }
 
-function headlineKey(headline: {
-entranceName: string;
-headline: string;
-detailUrl: string;
-}): string {
-return headline.detailUrl
-? `url\u0000${headline.detailUrl}`
-: `name\u0000${headline.entranceName}\u0000${headline.headline}`;
-}
-
 /** The record before the latest one with an earlier date: the comparison baseline for counts. */
 function comparisonRecord(state: WatchState): WatchRecord | undefined {
 const latest = latestRecord(state);
@@ -2799,11 +3082,152 @@ count.openedUrls.length > 0,
 }
 
 /**
- * Previous-vs-current counts. Resolved means judged 掲載する /
- * 掲載しない (including 終了 / 対象外 reasons) for candidates,
- * 成功 / 廃止 / 移転 for failed entrances; an unconfirmed candidate
- * moving to unjudged (or the reverse) is remaining, not resolved.
- */
+* Previous-vs-current counts. Resolved means judged 掲載する /
+* 掲載しない (including 終了 / 対象外 reasons) for candidates,
+* 成功 / 廃止 / 移転 for failed entrances; an unconfirmed candidate
+* moving to unjudged (or the reverse) is remaining, not resolved.
+* For unopened headlines, resolved means opened (a candidate with
+* the same normalized detail URL was recorded) or counted without
+* opening （重複 / 対象外 / 終了 / 判定済み in cleanedHeadlines);
+* a headline absent from the current list without either is
+* disappeared, not resolved, unless its entrance's headline count
+* fell below half of the previous count (extraction may have
+* failed), in which case it counts as remaining. Previous count
+* always equals resolved + remaining + disappeared.
+*/
+type CarryoverByEntranceEntry = {
+entranceName: string;
+resolvedCount: number;
+remainingCount: number;
+newCount: number;
+disappearedCount: number;
+};
+
+function computeUnopenedCounts(
+previous: WatchRecord | undefined,
+current: WatchRecord,
+): {
+counts: WatchRecord["carryoverCounts"]["unopened"];
+byEntrance: CarryoverByEntranceEntry[];
+} {
+const prevHeadlines = previous?.unopenedHeadlines ?? [];
+const currentByKey = new Map<string, number>();
+for (const headline of current.unopenedHeadlines) {
+const key = headlineIdentityKey(headline);
+currentByKey.set(key, (currentByKey.get(key) ?? 0) + headline.count);
+}
+const cleanedByKey = new Map<string, number>();
+for (const headline of current.cleanedHeadlines) {
+const key = headlineIdentityKey(headline);
+cleanedByKey.set(key, (cleanedByKey.get(key) ?? 0) + headline.count);
+}
+const openedUrls = new Set(
+current.candidates
+.map((candidate) =>
+normalizeDetailUrl(candidate.detailUrl || candidate.url),
+)
+.filter(Boolean),
+);
+const previousHeadlineCount = new Map(
+(previous?.entranceCandidateCounts ?? []).map((count) => [
+count.entrance,
+count.headlineCount,
+]),
+);
+const currentHeadlineCount = new Map(
+current.entranceCandidateCounts.map((count) => [
+count.entrance,
+count.headlineCount,
+]),
+);
+const extractionSuspected = (entranceName: string): boolean => {
+const before = previousHeadlineCount.get(entranceName) ?? -1;
+const now = currentHeadlineCount.get(entranceName) ?? -1;
+return before > 0 && now >= 0 && now * 2 < before;
+};
+let opened = 0;
+let cleaned = 0;
+let remaining = 0;
+let disappeared = 0;
+const byEntranceMap = new Map<string, CarryoverByEntranceEntry>();
+const entranceEntry = (entranceName: string) => {
+const entry = byEntranceMap.get(entranceName) ?? {
+entranceName,
+resolvedCount: 0,
+remainingCount: 0,
+newCount: 0,
+disappearedCount: 0,
+};
+byEntranceMap.set(entranceName, entry);
+return entry;
+};
+const remainingShareByKey = new Map<string, number>();
+for (const headline of prevHeadlines) {
+const key = headlineIdentityKey(headline);
+const entry = entranceEntry(headline.entranceName);
+let left = headline.count;
+const cleanedHere = Math.min(left, cleanedByKey.get(key) ?? 0);
+cleaned += cleanedHere;
+entry.resolvedCount += cleanedHere;
+left -= cleanedHere;
+if (
+left > 0 &&
+headline.detailUrl &&
+openedUrls.has(normalizeDetailUrl(headline.detailUrl))
+) {
+opened += left;
+entry.resolvedCount += left;
+left = 0;
+}
+const remainingHere = Math.min(left, currentByKey.get(key) ?? 0);
+remainingShareByKey.set(
+key,
+(remainingShareByKey.get(key) ?? 0) + remainingHere,
+);
+remaining += remainingHere;
+entry.remainingCount += remainingHere;
+left -= remainingHere;
+if (left > 0) {
+if (extractionSuspected(headline.entranceName)) {
+remaining += left;
+entry.remainingCount += left;
+} else {
+disappeared += left;
+entry.disappearedCount += left;
+}
+}
+}
+// New: current headlines beyond the remaining share of each
+// identity, plus identities never seen before.
+let fresh = 0;
+const remainingByKey = new Map(remainingShareByKey);
+for (const headline of current.unopenedHeadlines) {
+const key = headlineIdentityKey(headline);
+const entry = entranceEntry(headline.entranceName);
+const carried = Math.min(
+headline.count,
+remainingByKey.get(key) ?? 0,
+);
+remainingByKey.set(key, (remainingByKey.get(key) ?? 0) - carried);
+const freshHere = headline.count - carried;
+fresh += freshHere;
+entry.newCount += freshHere;
+}
+return {
+counts: {
+resolved: opened + cleaned,
+remaining,
+new: fresh,
+disappeared,
+opened,
+cleaned,
+},
+byEntrance: [...byEntranceMap.values()].sort((a, b) =>
+a.entranceName.localeCompare(b.entranceName, "ja"),
+),
+};
+}
+
 function computeCarryoverCounts(
 previous: WatchRecord | undefined,
 current: WatchRecord,
@@ -2834,7 +3258,7 @@ const fresh = now.filter(
 !prev.some((entry) => sameCandidateIdentity(entry, candidate)) &&
 !prevOther.some((entry) => sameCandidateIdentity(entry, candidate)),
 ).length;
-return { resolved, remaining, new: fresh };
+return { resolved, remaining, new: fresh, disappeared: 0 };
 };
 const prevFailed = previous?.failedEntrances ?? [];
 const failedResolved = prevFailed.filter((failed) =>
@@ -2847,38 +3271,6 @@ const failedNew = current.failedEntrances.filter(
 (entry) => entry.entranceName === failed.entranceName,
 ),
 ).length;
-const prevUnopened = previous?.unopenedHeadlines ?? [];
-const currentUnopenedKeys = new Set(
-current.unopenedHeadlines.map(headlineKey),
-);
-const cleanedKeys = new Set(current.cleanedHeadlines.map(headlineKey));
-let opened = 0;
-let cleaned = 0;
-let unopenedRemaining = 0;
-for (const headline of prevUnopened) {
-const key = headlineKey(headline);
-if (cleanedKeys.has(key)) {
-cleaned += 1;
-} else if (currentUnopenedKeys.has(key)) {
-unopenedRemaining += 1;
-} else if (
-headline.detailUrl &&
-current.candidates.some(
-(candidate) =>
-(candidate.detailUrl || candidate.url) === headline.detailUrl,
-)
-) {
-opened += 1;
-} else {
-unopenedRemaining += 1;
-}
-}
-const unopenedNew = current.unopenedHeadlines.filter(
-(headline) =>
-!prevUnopened.some(
-(entry) => headlineKey(entry) === headlineKey(headline),
-),
-).length;
 return {
 unconfirmed: candidateCounts("未確認"),
 unjudged: candidateCounts("未判定"),
@@ -2886,14 +3278,84 @@ failedEntrances: {
 resolved: failedResolved,
 remaining: failedRemaining,
 new: failedNew,
+disappeared: 0,
 },
-unopened: {
-opened,
-cleaned,
-remaining: unopenedRemaining,
-new: unopenedNew,
-},
+unopened: computeUnopenedCounts(previous, current).counts,
 };
+}
+
+/** Per-entrance resolved / remaining / new / disappeared for one carryover kind. */
+function carryoverByEntrance(
+kind: CarryoverKind,
+previous: WatchRecord | undefined,
+current: WatchRecord,
+): CarryoverByEntranceEntry[] {
+if (kind === "unopened") {
+return computeUnopenedCounts(previous, current).byEntrance;
+}
+const byEntranceMap = new Map<string, CarryoverByEntranceEntry>();
+const entranceEntry = (entranceName: string) => {
+const entry = byEntranceMap.get(entranceName) ?? {
+entranceName,
+resolvedCount: 0,
+remainingCount: 0,
+newCount: 0,
+disappearedCount: 0,
+};
+byEntranceMap.set(entranceName, entry);
+return entry;
+};
+if (kind === "failedEntrances") {
+const prevFailed = previous?.failedEntrances ?? [];
+for (const failed of prevFailed) {
+const entry = entranceEntry(failed.entranceName);
+if (failedEntranceResolved(failed.entranceName, current)) {
+entry.resolvedCount += 1;
+} else {
+entry.remainingCount += 1;
+}
+}
+for (const failed of current.failedEntrances) {
+if (
+!prevFailed.some(
+(entry) => entry.entranceName === failed.entranceName,
+)
+) {
+entranceEntry(failed.entranceName).newCount += 1;
+}
+}
+} else {
+const judgment = kind === "unconfirmed" ? "未確認" : "未判定";
+const other = judgment === "未確認" ? "未判定" : "未確認";
+const prev = carryoverCandidates(previous, judgment);
+const prevOther = carryoverCandidates(previous, other);
+for (const candidate of prev) {
+const entry = entranceEntry(candidate.entranceName || "入口不明");
+const matched = current.candidates.find((item) =>
+sameCandidateIdentity(candidate, item),
+);
+if (
+matched &&
+(matched.judgment === "掲載する" ||
+matched.judgment === "掲載しない")
+) {
+entry.resolvedCount += 1;
+} else {
+entry.remainingCount += 1;
+}
+}
+for (const candidate of carryoverCandidates(current, judgment)) {
+if (
+!prev.some((entry) => sameCandidateIdentity(entry, candidate)) &&
+!prevOther.some((entry) => sameCandidateIdentity(entry, candidate))
+) {
+entranceEntry(candidate.entranceName || "入口不明").newCount += 1;
+}
+}
+}
+return [...byEntranceMap.values()].sort((a, b) =>
+a.entranceName.localeCompare(b.entranceName, "ja"),
+);
 }
 
 /**
@@ -2903,20 +3365,30 @@ new: unopenedNew,
  * and mismatch kind has been rejected twice may the record be saved
  * incomplete, with the rejected content kept in incompleteReasons.
  */
+const UNKNOWN_REASON_KINDS = [
+"アクセス制限",
+"入口の取得失敗",
+"取得45分上限",
+"情報源に記載がない",
+] as const;
+
 function validateRecordMismatches(
 previousRecords: WatchRecord[],
 current: WatchRecord,
-): Mismatch[] {
+): { mismatches: Mismatch[]; missingItemNames: string[] } {
 const mismatches: Mismatch[] = [];
+const missingItemNames = new Set<string>();
 for (const count of current.entranceCandidateCounts) {
 const reasonCount =
 count.duplicateCount +
 count.outOfScopeCount +
 count.endedCount +
 count.judgedCount;
-const unopenedListed = current.unopenedHeadlines.filter(
+const unopenedListed = unopenedTotal(
+current.unopenedHeadlines.filter(
 (headline) => headline.entranceName === count.entrance,
-).length;
+),
+);
 if (count.headlineCount >= 0) {
 const accounted =
 Math.max(count.openedDetailCount, 0) +
@@ -2940,6 +3412,34 @@ mismatchType: "未開一覧の件数の不一致",
 entranceName: count.entrance,
 candidateLabel: "",
 detail: `入口「${count.entrance}」の未開件数${count.unopenedCount}と未開見出しの一覧の件数${unopenedListed}が合いません。`,
+});
+}
+}
+// Per-entrance record items (2026-12-28): headline count,
+// opened detail count, unopened count, and how many previous
+// unopened / new headlines were opened. A missing item rejects
+// the save naming the entrance and item; after one fix attempt
+// it may be saved incomplete with the missing items listed.
+for (const count of current.entranceCandidateCounts) {
+const missingEntranceItems: string[] = [];
+if (count.headlineCount < 0) missingEntranceItems.push("headlineCount");
+if (count.openedDetailCount < 0) {
+missingEntranceItems.push("openedDetailCount");
+}
+if (count.unopenedCount < 0) missingEntranceItems.push("unopenedCount");
+if (count.previousUnopenedOpenedCount < 0) {
+missingEntranceItems.push("previousUnopenedOpenedCount");
+}
+if (count.newHeadlineOpenedCount < 0) {
+missingEntranceItems.push("newHeadlineOpenedCount");
+}
+if (missingEntranceItems.length > 0) {
+for (const item of missingEntranceItems) missingItemNames.add(item);
+mismatches.push({
+mismatchType: "記録項目の不足",
+entranceName: count.entrance,
+candidateLabel: "",
+detail: `入口「${count.entrance}」に記録項目（${missingEntranceItems.join("・")}）がありません。見出し数・詳細を開いた件数・未開件数・前回未開を開いた件数・新しい見出しを開いた件数を記録してください。`,
 });
 }
 }
@@ -2987,6 +3487,69 @@ detail: `未判定候補「${label}」に次に調べる情報源の種類があ
 });
 }
 }
+// Per-candidate judgments (2026-12-28): chain judgment, radius
+// judgment, and hidden-item check on every candidate, each with
+// the fixed wording; a 分からない judgment also records the
+// reason kind （アクセス制限 / 入口の取得失敗 / 取得45分上限 /
+// 情報源に記載がない） and its content.
+for (const candidate of current.candidates) {
+const label = `${candidate.chain} ${candidate.title}`.trim();
+const judgmentChecks: Array<{
+item: string;
+value: string;
+allowed: string[];
+unknownReason: string;
+unknownItem: string;
+}> = [
+{
+item: "chainJudgment",
+value: candidate.chainJudgment,
+allowed: ["チェーン店である", "チェーン店でない", "分からない"],
+unknownReason: candidate.chainJudgmentUnknownReason,
+unknownItem: "chainJudgmentUnknownReason",
+},
+{
+item: "radiusJudgment",
+value: candidate.radiusJudgment,
+allowed: ["半径内である", "半径外である", "分からない"],
+unknownReason: candidate.radiusJudgmentUnknownReason,
+unknownItem: "radiusJudgmentUnknownReason",
+},
+{
+item: "hiddenCheck",
+value: candidate.hiddenCheck,
+allowed: ["非表示に当たる", "当たらない", "分からない"],
+unknownReason: candidate.hiddenCheckUnknownReason,
+unknownItem: "hiddenCheckUnknownReason",
+},
+];
+const missingCandidateItems: string[] = [];
+for (const check of judgmentChecks) {
+const matched = check.allowed.find((word) =>
+check.value.startsWith(word),
+);
+if (!matched) {
+missingCandidateItems.push(check.item);
+} else if (matched === "分からない") {
+const kind = UNKNOWN_REASON_KINDS.find((word) =>
+check.unknownReason.startsWith(word),
+);
+const content = kind
+? check.unknownReason.slice(kind.length).replace(/^[：:、\s]+/, "")
+: "";
+if (!kind || !content) missingCandidateItems.push(check.unknownItem);
+}
+}
+if (missingCandidateItems.length > 0) {
+for (const item of missingCandidateItems) missingItemNames.add(item);
+mismatches.push({
+mismatchType: "記録項目の不足",
+entranceName: candidate.entranceName,
+candidateLabel: label,
+detail: `候補「${label}」に記録項目（${missingCandidateItems.join("・")}）がありません。チェーン判定・半径判定・非表示照合を決めた言葉で記録し、分からない場合は理由の種類と内容を記録してください。`,
+});
+}
+}
 const previousCandidates = dedupeCandidatesLoose(
 previousRecords.flatMap((record) =>
 record.candidates.filter(
@@ -3009,34 +3572,9 @@ detail: `前回の${previous.judgment}候補「${previous.chain} ${previous.titl
 });
 }
 }
-const previousUnopened = [
-...new Map(
-previousRecords
-.flatMap((record) => record.unopenedHeadlines)
-.map((headline) => [headlineKey(headline), headline]),
-).values(),
-];
-const currentUnopenedKeys = new Set(
-current.unopenedHeadlines.map(headlineKey),
-);
-const cleanedKeys = new Set(current.cleanedHeadlines.map(headlineKey));
-for (const headline of previousUnopened) {
-const key = headlineKey(headline);
-const opened =
-headline.detailUrl !== "" &&
-current.candidates.some(
-(candidate) =>
-(candidate.detailUrl || candidate.url) === headline.detailUrl,
-);
-if (!currentUnopenedKeys.has(key) && !cleanedKeys.has(key) && !opened) {
-mismatches.push({
-mismatchType: "前回記録の欠落",
-entranceName: headline.entranceName,
-candidateLabel: headline.headline,
-detail: `前回の未開見出し「${headline.headline}」（入口「${headline.entranceName}」）が今回の記録に判定・片付け・未開一覧のいずれとしても現れていません。`,
-});
-}
-}
+// Previous unopened headlines absent from this record are not a
+// missing-record mismatch: they are counted as disappeared (or
+// remaining when extraction may have failed) in carryoverCounts.
 const previousFailed = [
 ...new Map(
 previousRecords
@@ -3066,7 +3604,7 @@ detail: `前回失敗した入口「${failed.entranceName}」が今回の記録�
 });
 }
 }
-return mismatches;
+return { mismatches, missingItemNames: [...missingItemNames] };
 }
 
 function hostOf(url: string): string {
@@ -3778,7 +4316,7 @@ return saved;
 
 replaceEdition: defineAction({
 description:
-"Replaces the stored daily edition with the given date, place, radius, notes, and items, but only after that date's candidate breakdown was saved through saveWatchState; unopened headlines, unjudged candidates, failed entrances, or an incomplete-save reason remaining do not block the save, and confirmed items are never dropped for remaining scope. Only a missing breakdown for that date rejects the save. （新着 flags are computed server-side against the previous edition). Rejects data whose place/radius differ from the saved settings, items without a source link, sale items carrying no discount / price figure that the card can show large on its right side (supplement the figure from the source, or drop the item and record it as an unconfirmed candidate, then save again), and sale items whose discount / return rate is written in detail's period or notes instead of the title (move the rate into the title, then save again). Set an item's isStoreLimited true only when the sale is limited to that one store （当該店舗限定， confirmed from the source); the card then shows 「セール内容や商品【店舗名】」, while chain-wide / nationwide campaigns (including 一部店舗を除く) stay false and show no store name, and the title itself never carries the store name. Item icons resolve from the recorded logo table, then the watch-state storeLogos record, then the supplied imageUrl; stores saved with a logo are recorded in storeLogos and stores saved with no image are recorded in logoUnconfirmed even when a recorded logo URL exists (its fetch failed), so no listed store is left with an empty image and no flag for the next run. The response logoMissingStores lists the stores saved with no image; a store listed there needs a different official logo URL, not the same URL re-recorded.",
+"Replaces the stored daily edition with the given date, place, radius, notes, and items, but only after that date's candidate breakdown was saved through saveWatchState; unopened headlines, unjudged candidates, failed entrances, or an incomplete-save reason remaining do not block the save, and confirmed items are never dropped for remaining scope. Only a missing breakdown for that date rejects the save. （新着 flags are computed server-side against the previous edition). Rejects data whose place/radius differ from the saved settings, items without a source link, sale items carrying no discount / price figure that the card can show large on its right side (supplement the figure from the source, or drop the item and record it as an unconfirmed candidate, then save again), and sale items whose discount / return rate is written in detail's period or notes instead of the title (move the rate into the title, then save again). Set an item's isStoreLimited true only when the sale is limited to that one store （当該店舗限定， confirmed from the source); the card then shows 「セール内容や商品【店舗名】」, while chain-wide / nationwide campaigns (including 一部店舗を除く) stay false and show no store name, and the title itself never carries the store name. Item icons resolve from the recorded logo table, then the watch-state storeLogos record, then the supplied imageUrl. Sale items are chain stores, so a logo always exists: a sale item with no fetched logo (imageUrl empty and no recorded logo, or every candidate URL failed to fetch) rejects the whole save, naming the stores; search the official site, commercial-facility shop page, official SNS, official press release, and operator in that order until the logo is found, record the sources searched in logoUnconfirmed, and save again — never save a sale without its icon or drop the item instead. Stores saved with a logo are recorded in storeLogos; event and new-store items saved with no image are recorded in logoUnconfirmed even when a recorded logo URL exists (its fetch failed). The response logoMissingStores lists the event / new-store stores saved with no image; a store listed there needs a different official logo URL, not the same URL re-recorded.",
 privileged: [imageContracts.trimLogoImage],
 request: z.object({
 dateLabel: z.string().trim().min(1).max(50),
@@ -3852,22 +4390,33 @@ throw new Error(`候補内訳が保存されていないため保存しません
 const editionData = { ...args, items: keptItems };
 let withImage = 0;
 let logoMissingStores: string[] = [];
+let saveError: unknown = null;
 const status = await finishBackgroundRefresh(ctx, REFRESH_KEY, {
 label: "近くのお得情報",
 data: editionData,
 isEmpty: () => false,
 save: async (data) => {
+try {
 const saved = await storeEdition(ctx, data);
 withImage = saved.withImage;
 logoMissingStores = saved.logoMissingStores;
+} catch (error) {
+saveError = error;
+throw error;
+}
 },
 });
 ctx.invalidateQueries();
 await appendRefreshLogSafe(
 ctx,
 status.error ? "失敗" : "版保存成功",
-status.error,
+saveError instanceof Error ? saveError.message : status.error,
 );
+// A rejected save (e.g. a sale item with no logo icon) must reach
+// the refresh worker with its reason and the store names, not as a
+// generic failure behind an ok response: finishBackgroundRefresh
+// records the failure but swallows the save error's message.
+if (saveError) throw saveError;
 const counts = { sale: 0, event: 0, new_store: 0, total: 0};
 for (const item of keptItems) {
 counts[item.category] += 1;
@@ -3879,7 +4428,7 @@ return { ok: true, counts, withImage, droppedExcluded, logoMissingStores};
 
 appendEditionItems: defineAction({
 description:
-"Adds items to the currently stored edition without replacing it (for deals found after the morning refresh, e.g. an official-X coupon). Items already in the edition (same store and title) and items for stores the user switched to このお店を表示しない are skipped, so calling it again with the same items adds nothing. A sale item carrying no discount / price figure that the card can show large on its right side is rejected (supplement the figure from the source, or record the item as an unconfirmed candidate instead), as is a sale item whose discount / return rate is written in detail's period or notes instead of the title (move the rate into the title). Each item may name afterStore to be inserted right after that store's item; otherwise it goes at the end of its category's non-preview items (preview items at the end of their category). Added items are marked 新着 and get the recorded chain logo (logo table, then the watch-state storeLogos record, then the supplied imageUrl). Set isStoreLimited true only when the sale is limited to that one store （当該店舗限定） so the card shows 「セール内容や商品【店舗名】」; otherwise leave it false and no store name is shown. Stores added with a logo are recorded in storeLogos and stores added with no image are recorded in logoUnconfirmed even when a recorded logo URL exists (its fetch failed); the response logoMissingStores lists the stores added with no image.",
+"Adds items to the currently stored edition without replacing it (for deals found after the morning refresh, e.g. an official-X coupon). Items already in the edition (same store and title) and items for stores the user switched to このお店を表示しない are skipped, so calling it again with the same items adds nothing. A sale item carrying no discount / price figure that the card can show large on its right side is rejected (supplement the figure from the source, or record the item as an unconfirmed candidate instead), as is a sale item whose discount / return rate is written in detail's period or notes instead of the title (move the rate into the title). Each item may name afterStore to be inserted right after that store's item; otherwise it goes at the end of its category's non-preview items (preview items at the end of their category). Added items are marked 新着 and get the recorded chain logo (logo table, then the watch-state storeLogos record, then the supplied imageUrl). Set isStoreLimited true only when the sale is limited to that one store （当該店舗限定） so the card shows 「セール内容や商品【店舗名】」; otherwise leave it false and no store name is shown. Sale items are chain stores, so a logo always exists: a sale item with no fetched logo (imageUrl empty and no recorded logo, or every candidate URL failed to fetch) rejects the addition, naming the stores; search the official site, commercial-facility shop page, official SNS, official press release, and operator in that order until the logo is found, record the sources searched in logoUnconfirmed, and add again — never add a sale without its icon. Stores added with a logo are recorded in storeLogos and event / new-store stores added with no image are recorded in logoUnconfirmed even when a recorded logo URL exists (its fetch failed); the response logoMissingStores lists the event / new-store stores added with no image.",
 privileged: [imageContracts.trimLogoImage],
 request: z.object({
 items: z
@@ -3957,6 +4506,11 @@ if (fetched) return { item, imageUrl: url, imageBlobKey: fetched.key };
 }
 return { item, imageUrl: candidates[0] ?? null, imageBlobKey: null as string | null };
 });
+// A sale item without a fetched logo rejects the addition before
+// anything is inserted.
+assertSaleLogosPresent(
+resolved.map((entry) => ({ ...entry.item, imageBlobKey: entry.imageBlobKey })),
+);
 // Insert one by one so each insertion point sees the previous ones.
 // sortOrder is renumbered over the whole edition at the end.
 const ordered = existing.map((item) => ({ id: item.id, category: item.category, isPreview: item.isPreview === 1, store: item.store }));
@@ -5192,7 +5746,7 @@ targetMunicipalities: state.patrolList.targetMunicipalities,
 
 getWatchState: defineAction({
 description:
-"Returns the news-centered sale-watch records: the セール確認対象チェーン list (past discounts at or above the saved discountThresholdPercent lower bound (default 20%) with calculations and source links, repeat reasons, official campaign-page URLs, founding and store-opening year-months, last weekly check), sale candidates awaiting judgment, chain-check remainders, unchecked scope, previous condition (center, radius, target municipalities), the patrol lists with entrance URLs (nationwide deal sources and the regional list of 号外NET, regional media, commercial facilities, Instagram accounts, and hashtags), the official logo recorded per store name (storeLogos, same operator's different store names recorded separately) and stores whose logo is unconfirmed (logoUnconfirmed), candidates still unconfirmed (unconfirmedCandidates, checked first next run), and per-refresh records (opened entrance URLs, checked time, every candidate extracted from the patrol entrances before filtering with its judgment 掲載する/掲載しない/未確認/未判定, per-entrance candidate vs extracted counts, candidate tallies, keywords with returned and checked counts, unchecked entrances, sources, rejected items with reasons, stores whose logo could not be confirmed). The morning refresh reads carryover first (view carryover with kind unconfirmed/unjudged/unopened/failedEntrances and limit 20, paging offset by 20 until fewer than 20 return and checking total; re-read a kind from the start when recordVersion changes; entrances lists each entrance name, list URL, host, checkWeekdays, and checkRule, and comparisonEditionDate is the comparison edition date), reads the full records, and saves them back with saveWatchState. To read only the latest candidate breakdown, pass view candidateBreakdown with judgment 掲載しない, 未確認, or 未判定 (omit judgment for all candidates) and page with offset and limit (default 8 per page, nextOffset gives the following page): candidateBreakdown then carries the tallies counted from the breakdown itself (candidateCount = listedCount + rejectedCount + unconfirmedCount + unjudgedCount, total is the filtered count) and one page of candidates with chain, title, target, condition, period, entrances, article URL, judgment, reason, unchecked items, sources tried, and first-recorded date, while state is null so the response stays readable.",
+"Returns the news-centered sale-watch records: the セール確認対象チェーン list (past discounts at or above the saved discountThresholdPercent lower bound (default 20%) with calculations and source links, repeat reasons, official campaign-page URLs, founding and store-opening year-months, last weekly check), sale candidates awaiting judgment, chain-check remainders, unchecked scope, previous condition (center, radius, target municipalities), the patrol lists with entrance URLs (nationwide deal sources and the regional list of 号外NET, regional media, commercial facilities, Instagram accounts, and hashtags), the official logo recorded per store name (storeLogos, same operator's different store names recorded separately) and stores whose logo is unconfirmed (logoUnconfirmed), candidates still unconfirmed (unconfirmedCandidates, checked first next run), and per-refresh records (opened entrance URLs, checked time, every candidate extracted from the patrol entrances before filtering with its judgment 掲載する/掲載しない/未確認/未判定, per-entrance candidate vs extracted counts, candidate tallies, keywords with returned and checked counts, unchecked entrances, sources, rejected items with reasons, stores whose logo could not be confirmed). The morning refresh reads carryover first (view carryover with kind unconfirmed/unjudged/unopened/failedEntrances and limit 20, paging offset by 20 until fewer than 20 return and checking total; re-read a kind from the start when recordVersion changes; entrances lists each entrance name, list URL, host, checkWeekdays, and checkRule, and comparisonEditionDate is the comparison edition date — the newest edition saved with a date before the latest edition\u0027s date, never the latest edition itself, so a same-day rerun still compares against the previous day; the unopened total counts merged duplicates), reads the full records, and saves them back with saveWatchState. To read only the latest candidate breakdown, pass view candidateBreakdown with judgment 掲載しない, 未確認, or 未判定 (omit judgment for all candidates) and page with offset and limit (default 8 per page, nextOffset gives the following page): candidateBreakdown then carries the tallies counted from the breakdown itself (candidateCount = listedCount + rejectedCount + unconfirmedCount + unjudgedCount, total is the filtered count) and one page of candidates with chain, title, target, condition, period, entrances, article URL, judgment, reason, unchecked items, sources tried, and first-recorded date, while state is null so the response stays readable.",
 request: z.object({
 view: z
 .enum(["full", "candidateBreakdown", "carryover"])
@@ -5240,8 +5794,6 @@ const state = await loadWatchState(ctx);
 let carryover = null;
 if (args.view === "carryover") {
 const latest = latestRecord(state);
-const edition = await loadEdition(ctx);
-const editionDate = edition?.dateIso ?? "";
 const allItems =
 args.kind === "unconfirmed"
 ? latest && latest.candidates.length > 0
@@ -5256,13 +5808,19 @@ args.kind === "unconfirmed"
 : (latest?.failedEntrances ?? []);
 carryover = {
 items: allItems.slice(args.offset, args.offset + args.limit),
-total: allItems.length,
+// Unopened total counts merged duplicates (each entry's count).
+total:
+args.kind === "unopened"
+? unopenedTotal(latest?.unopenedHeadlines ?? [])
+: allItems.length,
 recordVersion: state.recordVersion,
 entrances: carryoverEntrances(state),
-comparisonEditionDate:
-latest && editionDate && latest.dateIso > editionDate
-? editionDate
-: (latest?.dateIso ?? editionDate),
+// Comparison edition: the newest edition saved with a date
+// before the latest edition's date, read from the records
+// (the editions table keeps only the latest edition). Never
+// the latest edition itself, so a same-day rerun still
+// compares against the previous day.
+comparisonEditionDate: comparisonRecord(state)?.dateIso ?? "",
 };
 }
 return {
@@ -5280,7 +5838,7 @@ state: args.view === "full" ? state : null,
 
 saveWatchState: defineAction({
 description:
-"Saves the whole news-centered sale-watch record set (watch chains, sale candidates, unconfirmed candidates, chain-check remainders, unchecked scope, previous condition with target municipalities, nationwide and regional patrol lists with entrance URLs, official logos recorded per store name, stores whose logo is unconfirmed, refresh records with every extracted candidate and its judgment), replacing the previous set. The morning refresh saves this before replaceEdition on every run, including runs stopped by a search rate limit, and only calls replaceEdition once the response saved is true. A save is rejected (saved false, mismatchType and mismatches naming the entrances, candidates, and counts that do not agree) when an entrance headline count differs from opened + unopened + reason-recorded counts, the unopened count differs from the unopened list, an unconfirmed candidate lacks missing items, an investigated record, or a checked date, an unjudged candidate lacks the next source kind, or a previous unconfirmed/unjudged candidate, unopened headline, or failed entrance appears in none of judgment, cleanup, the unopened list, the failed record, a success record, or an abolished/moved record; after the same entrance/candidate and mismatch kind is rejected twice, the record may be saved with complete false and the rejected content in incompleteReasons, and it is then never recorded complete. incompleteReasons also names what is missing (required entrance kinds 週替わり価格・商業施設・飲食チェーン公式・デリバリー・決済連携・試合 not opened, listed match candidates missing date/start time/competition/matchup/venue/address/distance/spectating evidence/entrance/checked time, entrances neither checked nor recorded unchecked with a reason, commercial-facility detail pages not opened (shop-news / notices lists record headlineCount and openedDetailCount per entrance with every opened detail URL, unopened headlines recorded unconfirmed), recurring candidates without the rule and next period computed from it or listed while starting more than 7 days away, multi-round candidates without roundTotal / roundRecordedCount or listed while starting more than 14 days away, target-store confirmation without the source name and URL in targetStoreCheck, unconfirmed target-store candidates without tried sources with URLs, candidates without judgment evidence, previous unconfirmed candidates not re-judged, unconfirmed candidates without that day's investigated record; an entrance candidate/extracted count difference recorded unconfirmed in the entrance note still saves). Previous-vs-current resolved/remaining/new counts for unconfirmed, unjudged, and failed entrances and opened/cleaned/remaining/new for unopened headlines are computed into the record carryoverCounts (an unconfirmed candidate moving to unjudged counts as remaining). The latest record's checkedAt is stamped by the server with the save time (Asia/Tokyo) when a changed record for today is saved, so the candidate breakdown shows that run's time. Saved patrol entrances and records are merged, not erased, by a partial or stale save (entrances only leave through the monthly review or a regional rebuild, signalled by a newer lastMonthlyReviewDateIso / regionalBuiltAt or changed target municipalities). Logo records (storeLogos and logoUnconfirmed) merge by store name with the saved ones, and a store recorded in storeLogos is removed from logoUnconfirmed. Unconfirmed and unjudged candidates are derived from the latest record's 未確認 and 未判定 candidates (previous ones must reappear in that record's candidates; ones judged 掲載する/掲載しない leave the lists, and duplicates merge), candidate tallies are recounted from the candidate list so they always match the breakdown, an emptied records set does not erase the saved breakdown, and the response returns the tallies for checking.",
+"Saves the whole news-centered sale-watch record set (watch chains, sale candidates, unconfirmed candidates, chain-check remainders, unchecked scope, previous condition with target municipalities, nationwide and regional patrol lists with entrance URLs, official logos recorded per store name, stores whose logo is unconfirmed, refresh records with every extracted candidate and its judgment), replacing the previous set. The morning refresh saves this before replaceEdition on every run, including runs stopped by a search rate limit, and only calls replaceEdition once the response saved is true. A save is rejected (saved false, mismatchType and mismatches naming the entrances, candidates, and counts that do not agree) when an entrance headline count differs from opened + unopened + reason-recorded counts, the unopened count differs from the unopened list, an unconfirmed candidate lacks missing items, an investigated record, or a checked date, an unjudged candidate lacks the next source kind, or a previous unconfirmed/unjudged candidate, unopened headline, or failed entrance appears in none of judgment, cleanup, the unopened list, the failed record, a success record, or an abolished/moved record; after the same entrance/candidate and mismatch kind is rejected twice, the record may be saved with complete false and the rejected content in incompleteReasons, and it is then never recorded complete. incompleteReasons also names what is missing (required entrance kinds 週替わり価格・商業施設・飲食チェーン公式・デリバリー・決済連携・試合 not opened, listed match candidates missing date/start time/competition/matchup/venue/address/distance/spectating evidence/entrance/checked time, entrances neither checked nor recorded unchecked with a reason, commercial-facility detail pages not opened (shop-news / notices lists record headlineCount and openedDetailCount per entrance with every opened detail URL, unopened headlines recorded unconfirmed), recurring candidates without the rule and next period computed from it or listed while starting more than 7 days away, multi-round candidates without roundTotal / roundRecordedCount or listed while starting more than 14 days away, target-store confirmation without the source name and URL in targetStoreCheck, unconfirmed target-store candidates without tried sources with URLs, candidates without judgment evidence, previous unconfirmed candidates not re-judged, unconfirmed candidates without that day's investigated record; an entrance candidate/extracted count difference recorded unconfirmed in the entrance note still saves). Previous-vs-current resolved/remaining/new counts for unconfirmed, unjudged, and failed entrances and resolved (opened or counted without opening)/remaining/new/disappeared for unopened headlines are computed into the record carryoverCounts against the comparison record (an unconfirmed candidate moving to unjudged counts as remaining; a headline that left the list page is disappeared, not resolved, unless its entrance headline count fell below half of the previous count, when it counts as remaining; previous count = resolved + remaining + disappeared). A save is also rejected when the declared candidate tallies disagree with the counts from the saved candidate judgments, or when per-entrance record items (headlineCount, openedDetailCount, unopenedCount, previousUnopenedOpenedCount, newHeadlineOpenedCount) or per-candidate chain/radius/hidden judgments (fixed wording, with the reason kind and content when 分からない) are missing, naming the entrance, candidate, and items; after one fix attempt the same gap may be saved incomplete with the missing items in incompleteReasons and missingItemNames, and the edition still saves. The opening ratio (openingRatio 2対1/1対1) and allocation (allocationShare 通常/60%側) are carried in the state and each record, defaulting to 2対1 and 通常 on the first recorded run. The latest record's checkedAt is stamped by the server with the save time (Asia/Tokyo) when a changed record for today is saved, so the candidate breakdown shows that run's time. Saved patrol entrances and records are merged, not erased, by a partial or stale save (entrances only leave through the monthly review or a regional rebuild, signalled by a newer lastMonthlyReviewDateIso / regionalBuiltAt or changed target municipalities). Logo records (storeLogos and logoUnconfirmed) merge by store name with the saved ones, and a store recorded in storeLogos is removed from logoUnconfirmed. Unconfirmed and unjudged candidates are derived from the latest record's 未確認 and 未判定 candidates (previous ones must reappear in that record's candidates; ones judged 掲載する/掲載しない leave the lists, and duplicates merge), candidate tallies are recounted from the candidate list so they always match the breakdown, an emptied records set does not erase the saved breakdown, and the response returns the tallies for checking.",
 request: z.object({ state: watchStateSchema }),
 response: z.object({
 watchChains: z.number().int(),
@@ -5304,6 +5862,63 @@ async handler(ctx, args) {
 const state = args.state;
 const existing = await loadWatchState(ctx);
 const settings = await loadSettings(ctx);
+// Declared candidate tallies of the incoming latest record,
+// captured before normalizeWatchState recounts them from the
+// candidates: a declared count that disagrees with the saved
+// candidate judgments rejects the save (2026-12-28).
+const declaredRecord = latestRecord(state);
+const declaredTallies = declaredRecord
+? {
+dateIso: declaredRecord.dateIso,
+candidateCount: declaredRecord.candidateCount,
+listedCandidateCount: declaredRecord.listedCandidateCount,
+rejectedCandidateCount: declaredRecord.rejectedCandidateCount,
+unconfirmedCandidateCount: declaredRecord.unconfirmedCandidateCount,
+unjudgedCandidateCount: declaredRecord.unjudgedCandidateCount,
+counted: (() => {
+const saved = dedupeCandidates(declaredRecord.candidates);
+return {
+candidateCount: saved.length,
+listedCandidateCount: saved.filter(
+(candidate) => candidate.judgment === "掲載する",
+).length,
+rejectedCandidateCount: saved.filter(
+(candidate) => candidate.judgment === "掲載しない",
+).length,
+unconfirmedCandidateCount: saved.filter(
+(candidate) => candidate.judgment === "未確認",
+).length,
+unjudgedCandidateCount: saved.filter(
+(candidate) => candidate.judgment === "未判定",
+).length,
+};
+})(),
+}
+: null;
+// Opening ratio / allocation / migration state survive a partial
+// save like the other record sets; the switch history merges.
+if (!state.openingRatio && existing.openingRatio) {
+state.openingRatio = existing.openingRatio;
+}
+if (!state.allocationShare && existing.allocationShare) {
+state.allocationShare = existing.allocationShare;
+}
+{
+const historyByKey = new Map(
+existing.openingRatioHistory.map((entry) => [
+JSON.stringify(entry),
+entry,
+]),
+);
+for (const entry of state.openingRatioHistory) {
+historyByKey.set(JSON.stringify(entry), entry);
+}
+state.openingRatioHistory = [...historyByKey.values()].slice(-200);
+}
+if (!state.migrationDone && existing.migrationDone) {
+state.migrationDone = existing.migrationDone;
+state.migrationIncomplete = existing.migrationIncomplete;
+}
 // The seed version only moves forward: an old saved state must not
 // resurrect entrances the monthly review or a rebuild removed.
 state.patrolSeedVersion = Math.max(
@@ -5504,10 +6119,68 @@ recordSignature(existingLatest) !== recordSignature(latest)
 previousRecords.push(existingLatest);
 }
 }
-const mismatches =
+const validation =
 isNewRecord && latest
 ? validateRecordMismatches(previousRecords, latest)
-: [];
+: { mismatches: [] as Mismatch[], missingItemNames: [] as string[] };
+const mismatches = [...validation.mismatches];
+if (
+isNewRecord &&
+latest &&
+declaredTallies &&
+declaredTallies.dateIso === latest.dateIso &&
+declaredTallies.counted.candidateCount > 0 &&
+(declaredTallies.candidateCount !==
+declaredTallies.counted.candidateCount ||
+declaredTallies.listedCandidateCount !==
+declaredTallies.counted.listedCandidateCount ||
+declaredTallies.rejectedCandidateCount !==
+declaredTallies.counted.rejectedCandidateCount ||
+declaredTallies.unconfirmedCandidateCount !==
+declaredTallies.counted.unconfirmedCandidateCount ||
+declaredTallies.unjudgedCandidateCount !==
+declaredTallies.counted.unjudgedCandidateCount)
+) {
+validation.missingItemNames.push("candidateTallies");
+mismatches.push({
+mismatchType: "候補内訳の件数の不一致",
+entranceName: "",
+candidateLabel: "",
+detail: `申告した候補内訳の件数（候補${declaredTallies.candidateCount}・掲載${declaredTallies.listedCandidateCount}・掲載しない${declaredTallies.rejectedCandidateCount}・未確認${declaredTallies.unconfirmedCandidateCount}・未判定${declaredTallies.unjudgedCandidateCount}）が、保存された候補記録の判定から数えた件数（候補${declaredTallies.counted.candidateCount}・掲載${declaredTallies.counted.listedCandidateCount}・掲載しない${declaredTallies.counted.rejectedCandidateCount}・未確認${declaredTallies.counted.unconfirmedCandidateCount}・未判定${declaredTallies.counted.unjudgedCandidateCount}）と合いません。`,
+});
+}
+if (latest && isNewRecord) {
+latest.missingItemNames = [...new Set(validation.missingItemNames)];
+// The run's opening ratio and allocation: recorded values win,
+// otherwise the saved state, otherwise the first-run defaults
+// (2対1 and the normal allocation). The state then carries the
+// values the next run reads.
+if (!latest.openingRatio) {
+latest.openingRatio = state.openingRatio || "2対1";
+}
+if (!latest.allocationShare) {
+latest.allocationShare = state.allocationShare || "通常";
+}
+state.openingRatio = latest.openingRatio;
+state.allocationShare = latest.allocationShare;
+// A migration remainder headline that no longer appears in a
+// later day's unopened list is counted disappeared and its
+// incomplete-migration entry is removed.
+if (
+existingLatest &&
+latest.dateIso > existingLatest.dateIso &&
+state.migrationIncomplete.length > 0
+) {
+state.migrationIncomplete = state.migrationIncomplete.filter(
+(entry) =>
+latest.unopenedHeadlines.some(
+(headline) =>
+headline.entranceName === entry.entranceName &&
+headline.headline === entry.headline,
+),
+);
+}
+}
 const rejectionKey = (entry: {
 mismatchType: string;
 entranceName: string;
@@ -5668,6 +6341,161 @@ incompleteReasons: [
 },
 }),
 
+migrateUnopenedHeadlines: defineAction({
+description:
+"One-time migration of the unopened headlines and failed entrances recorded before the 2026-12-28 record-format change into the new record: applies detail URLs re-fetched once from each entrance's list page (matched by entrance name, headline text, and headline date), fills list URL, first-recorded and last-confirmed dates, merges headlines sharing one identity with their count recorded, keeps the failed entrances as recorded, and stores any headline whose detail URL could not be re-fetched in migrationIncomplete (entrance, headline, count, reason) with migrationDone true, so the next run opens that entrance and reconciles it. Returns the unopened and failed-entrance counts before and after, how many detail URLs were recovered, and the incomplete remainder, so the counts can be checked to agree or the difference to be recorded incomplete. Safe to run again with the same arguments; listing data, settings, and the edition are not changed.",
+request: z.object({
+updates: z
+.array(
+z.object({
+entranceName: z.string().trim().min(1).max(500),
+headline: z.string().trim().min(1).max(500),
+headlineDate: z.string().trim().max(50).default(""),
+detailUrl: z.string().trim().min(1).max(2000),
+listUrl: z.string().trim().max(2000).default(""),
+}),
+)
+.max(500)
+.default([]),
+incomplete: z
+.array(
+z.object({
+entranceName: z.string().trim().min(1).max(500),
+headline: z.string().trim().min(1).max(500),
+count: z.number().int().min(1).max(100000).default(1),
+reason: z.string().trim().min(1).max(1000),
+}),
+)
+.max(500)
+.default([]),
+}),
+response: z.object({
+beforeUnopenedCount: z.number().int(),
+afterUnopenedCount: z.number().int(),
+beforeFailedEntranceCount: z.number().int(),
+afterFailedEntranceCount: z.number().int(),
+recoveredDetailUrlCount: z.number().int(),
+migrationDone: z.boolean(),
+migrationIncomplete: z.array(
+z.object({
+entranceName: z.string(),
+headline: z.string(),
+count: z.number().int(),
+reason: z.string(),
+}),
+),
+}),
+async handler(ctx, args) {
+const state = await loadWatchState(ctx);
+const latest = latestRecord(state);
+const today = todayIsoJst();
+const beforeUnopenedCount = unopenedTotal(
+latest?.unopenedHeadlines ?? [],
+);
+const beforeFailedEntranceCount = latest?.failedEntrances.length ?? 0;
+let recovered = 0;
+if (latest) {
+const migrated: typeof latest.unopenedHeadlines = [];
+for (const headline of latest.unopenedHeadlines) {
+if (!headline.firstRecordedDateIso) {
+headline.firstRecordedDateIso = latest.dateIso;
+}
+const updates = args.updates.filter(
+(entry) =>
+entry.entranceName === headline.entranceName &&
+entry.headline === headline.headline &&
+normalizeHeadlineDate(entry.headlineDate, latest.dateIso) ===
+headline.headlineDate,
+);
+if (updates.length === 0) {
+if (!headline.detailUrl && !headline.detailUrlUnknownReason) {
+headline.detailUrlUnknownReason =
+"詳細URLを取り直せなかった（不完全な移行として記録）";
+}
+migrated.push(headline);
+continue;
+}
+// Headlines merged under one identity while their detail URLs
+// were unknown split back apart when distinct detail URLs are
+// recovered for each of them.
+const distinctUrls = [...new Set(updates.map((u) => u.detailUrl))];
+if (distinctUrls.length > 1 && headline.count >= distinctUrls.length) {
+let left = headline.count;
+for (const update of updates) {
+if (left <= 0) break;
+if (!headline.detailUrl) recovered += 1;
+migrated.push({
+...headline,
+detailUrl: update.detailUrl,
+detailUrlUnknownReason: "",
+listUrl: update.listUrl || headline.listUrl,
+lastConfirmedDateIso: today,
+count: 1,
+});
+left -= 1;
+}
+if (left > 0) {
+migrated.push({ ...headline, count: left });
+}
+continue;
+}
+const update = updates[0];
+if (update) {
+if (!headline.detailUrl) recovered += headline.count;
+headline.detailUrl = update.detailUrl;
+headline.detailUrlUnknownReason = "";
+if (update.listUrl) headline.listUrl = update.listUrl;
+headline.lastConfirmedDateIso = today;
+}
+migrated.push(headline);
+}
+latest.unopenedHeadlines = migrated;
+// Re-normalize so recovered detail URLs merge identities and
+// counts are recorded under the new identity.
+normalizeWatchState(state);
+}
+const incompleteByKey = new Map<string, (typeof args.incomplete)[number]>();
+for (const entry of args.incomplete) {
+incompleteByKey.set(
+`${entry.entranceName}\u0000${entry.headline}`,
+entry,
+);
+}
+// Any unopened headline still without a detail URL and not
+// named in the incomplete list is recorded incomplete too, so
+// no difference is silently dropped.
+for (const headline of latest?.unopenedHeadlines ?? []) {
+if (headline.detailUrl) continue;
+const key = `${headline.entranceName}\u0000${headline.headline}`;
+if (!incompleteByKey.has(key)) {
+incompleteByKey.set(key, {
+entranceName: headline.entranceName,
+headline: headline.headline,
+count: headline.count,
+reason:
+headline.detailUrlUnknownReason ||
+"詳細URLを取り直せなかった",
+});
+}
+}
+state.migrationIncomplete = [...incompleteByKey.values()];
+state.migrationDone = true;
+state.recordVersion += 1;
+await persistWatchState(ctx, state);
+ctx.invalidateQueries();
+const after = latestRecord(state);
+return {
+beforeUnopenedCount,
+afterUnopenedCount: unopenedTotal(after?.unopenedHeadlines ?? []),
+beforeFailedEntranceCount,
+afterFailedEntranceCount: after?.failedEntrances.length ?? 0,
+recoveredDetailUrlCount: recovered,
+migrationDone: state.migrationDone,
+migrationIncomplete: state.migrationIncomplete,
+};
+},
+}),
+
 ensurePatrolEntrances: defineAction({
 description:
 "Records the built-in patrol entrances into the stored patrolList once per seed version, with kind and official URL, so a replica starting from an empty list gets the same entrances the first refresh would create: nationwide クーポンまとめ / グルメニュース / チラシ集約 sources, 週替わり価格 (Uniqlo and GU limited-price pages), 飲食チェーン公式 (Skylark, Domino's Pizza, Pizza-La, Coco's official campaign pages), デリバリー (Demae-can and Uber Eats official campaign pages), 決済連携 (PayPay, d払い, and au PAY official campaign pages), and, seeded when the center is in or near Iwata, 商業施設 (Lalaport Iwata shop news / events / openings, Apita Iwata and Piago Kamiokada notices, Aeon Town Iwata notices), regional new-store/event entrances (号外NET, フクロイワタリ, 食べログ new openings, 開店閉店マップ, 全国開店図鑑, municipality and tourism event pages, マルシェ organizers and Instagram topic search for discovery only), and the 試合 match entrance (Jubilo Iwata official site). Entrances whose official URL is not yet confirmed seed with an empty URL and are recorded unconfirmed until the first patrol confirms them; elsewhere the first refresh creates the regional, commercial-facility, and match entrances for its target municipalities. Existing entrances are kept and merged by name or URL; once seeded, entrances removed by the monthly review or a regional rebuild are not resurrected, and a place change still rebuilds the regional list under the existing rule. Returns the recorded required entrances. Safe to run again.",
@@ -5794,7 +6622,7 @@ running: refreshLogRunning(await latestRefreshLogRow(ctx)),
 
 getRefreshLog: defineAction({
 description:
-"Returns the refresh log (append-only, one row per stage of every refresh attempt, each with its Asia/Tokyo time, stage, reason or what was missing when there is one, and the worker's real task_id when known): todayRecords in order, latestRecord overall, whether a refresh counts as running (the latest entry is under 30 minutes old and its stage is neither 失敗 nor 版保存成功), rerunCount (today's 再実行開始 entries), unconfirmedCount and unconfirmedDelta against the comparison edition, unopenedByEntrance, unjudgedByEntrance (by first-found entrance, 入口不明 when unknown), and failedEntrancesByEntrance with per-entrance counts and deltas, incompleteCount and incompleteDelta, comparisonEditionDate, and hasRemaining (any unopened headline, unjudged candidate, failed entrance, or incomplete reason), so a stalled morning refresh and growing remaining scope are visible instead of leaving no record.",
+"Returns the refresh log (append-only, one row per stage of every refresh attempt, each with its Asia/Tokyo time, stage, reason or what was missing when there is one, and the worker's real task_id when known): todayRecords in order, latestRecord overall, whether a refresh counts as running (the latest entry is under 30 minutes old and its stage is neither 失敗 nor 版保存成功), rerunCount (today's 再実行開始 entries), unconfirmedCount and unconfirmedDelta against the comparison edition, unopenedByEntrance, unjudgedByEntrance (by first-found entrance, 入口不明 when unknown), and failedEntrancesByEntrance with per-entrance counts and deltas, incompleteCount and incompleteDelta, comparisonEditionDate (the newest edition saved with a date before the latest edition\u0027s date), hasRemaining (any unopened headline, unjudged candidate, failed entrance, or incomplete reason), carryoverCounts with resolvedCount/remainingCount/newCount/disappearedCount per kind (unconfirmed, unjudged, unopened, failedEntrances; disappeared counted for unopened only, previous count = resolved + remaining + disappeared), byEntrance for unopened headlines and carryoverByEntrance for every kind, oldestUnopenedDays (calendar days from the oldest unopened headline\u0027s first-recorded date to today), and missingItemNames for the last two saved records, so a stalled morning refresh, growing remaining scope, a headline left unopened three days running, and a record item missing two days running are visible instead of leaving no record.",
 request: z.object({}),
 response: z.object({
 todayDateIso: z.string(),
@@ -5831,6 +6659,69 @@ incompleteCount: z.number().int(),
 incompleteDelta: z.number().int(),
 comparisonEditionDate: z.string(),
 hasRemaining: z.boolean(),
+/** Resolved / remaining / new / disappeared per carryover kind against the comparison record; disappeared is counted for unopened headlines only (0 for other kinds), and previous count = resolved + remaining + disappeared. */
+carryoverCounts: z.object({
+unconfirmed: z.object({
+resolvedCount: z.number().int(),
+remainingCount: z.number().int(),
+newCount: z.number().int(),
+disappearedCount: z.number().int(),
+}),
+unjudged: z.object({
+resolvedCount: z.number().int(),
+remainingCount: z.number().int(),
+newCount: z.number().int(),
+disappearedCount: z.number().int(),
+}),
+unopened: z.object({
+resolvedCount: z.number().int(),
+remainingCount: z.number().int(),
+newCount: z.number().int(),
+disappearedCount: z.number().int(),
+}),
+failedEntrances: z.object({
+resolvedCount: z.number().int(),
+remainingCount: z.number().int(),
+newCount: z.number().int(),
+disappearedCount: z.number().int(),
+}),
+}),
+/** Per-entrance resolved / remaining / new / disappeared for unopened headlines. */
+byEntrance: z.array(
+z.object({
+entranceName: z.string(),
+resolvedCount: z.number().int(),
+remainingCount: z.number().int(),
+newCount: z.number().int(),
+disappearedCount: z.number().int(),
+}),
+),
+/** The same per-entrance counts for every carryover kind. */
+carryoverByEntrance: z.array(
+z.object({
+kind: z.enum([
+"unconfirmed",
+"unjudged",
+"unopened",
+"failedEntrances",
+]),
+entranceName: z.string(),
+resolvedCount: z.number().int(),
+remainingCount: z.number().int(),
+newCount: z.number().int(),
+disappearedCount: z.number().int(),
+}),
+),
+/** Calendar days from the oldest unopened headline's first-recorded date to today (Asia/Tokyo); 0 when none remain. */
+oldestUnopenedDays: z.number().int(),
+oldestUnopenedFirstRecordedDateIso: z.string(),
+/** Missing record item names for the last two saved records, newest last. */
+missingItemNames: z.array(
+z.object({
+dateIso: z.string(),
+itemNames: z.array(z.string()),
+}),
+),
 }),
 async handler(ctx) {
 const db = ctx.db<typeof schema>();
@@ -5886,11 +6777,11 @@ comparison.incompleteReasons.length === 0
 : 0)
 : 0;
 const unopenedByEntrance = byEntrance(
-(record?.unopenedHeadlines ?? []).map(
-(headline) => headline.entranceName,
+(record?.unopenedHeadlines ?? []).flatMap((headline) =>
+Array.from({ length: headline.count }, () => headline.entranceName),
 ),
-(comparison?.unopenedHeadlines ?? []).map(
-(headline) => headline.entranceName,
+(comparison?.unopenedHeadlines ?? []).flatMap((headline) =>
+Array.from({ length: headline.count }, () => headline.entranceName),
 ),
 );
 const unjudgedByEntrance = byEntrance(
@@ -5927,6 +6818,68 @@ failedEntrancesByEntrance,
 incompleteCount,
 incompleteDelta: incompleteCount - comparisonIncomplete,
 comparisonEditionDate: comparison?.dateIso ?? "",
+carryoverCounts: (() => {
+const counts = record
+? computeCarryoverCounts(comparison, record)
+: null;
+const shape = (
+kind: "unconfirmed" | "unjudged" | "unopened" | "failedEntrances",
+) => ({
+resolvedCount: counts?.[kind].resolved ?? 0,
+remainingCount: counts?.[kind].remaining ?? 0,
+newCount: counts?.[kind].new ?? 0,
+disappearedCount: counts?.[kind].disappeared ?? 0,
+});
+return {
+unconfirmed: shape("unconfirmed"),
+unjudged: shape("unjudged"),
+unopened: shape("unopened"),
+failedEntrances: shape("failedEntrances"),
+};
+})(),
+byEntrance: record
+? carryoverByEntrance("unopened", comparison, record)
+: [],
+carryoverByEntrance: record
+? (
+[
+"unconfirmed",
+"unjudged",
+"unopened",
+"failedEntrances",
+] as const
+).flatMap((kind) =>
+carryoverByEntrance(kind, comparison, record).map((entry) => ({
+kind,
+...entry,
+})),
+)
+: [],
+oldestUnopenedDays: (() => {
+const dates = (record?.unopenedHeadlines ?? [])
+.map((headline) => headline.firstRecordedDateIso)
+.filter((date) => /^\d{4}-\d{2}-\d{2}$/.test(date))
+.sort();
+const oldest = dates[0];
+if (!oldest) return 0;
+return Math.max(
+0,
+Math.round(
+(Date.parse(`${todayDateIso}T00:00:00Z`) -
+Date.parse(`${oldest}T00:00:00Z`)) /
+86400000,
+),
+);
+})(),
+oldestUnopenedFirstRecordedDateIso:
+(record?.unopenedHeadlines ?? [])
+.map((headline) => headline.firstRecordedDateIso)
+.filter((date) => /^\d{4}-\d{2}-\d{2}$/.test(date))
+.sort()[0] ?? "",
+missingItemNames: state.records.slice(-2).map((entry) => ({
+dateIso: entry.dateIso,
+itemNames: entry.missingItemNames,
+})),
 hasRemaining:
 (record?.unopenedHeadlines.length ?? 0) > 0 ||
 carryoverCandidates(record, "未判定").length > 0 ||
